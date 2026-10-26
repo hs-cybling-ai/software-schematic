@@ -138,6 +138,9 @@ button { color: inherit; }
 .assistant-response-action:hover { color: var(--text); border-color: var(--line); background: var(--surface-2); }
 .assistant-response-action svg { width: 14px; height: 14px; }
 .assistant-error { margin-top: 18px; padding: 10px; border: 1px solid #8c3b4c; border-radius: 8px; color: #ffdce2; background: #3b1720; }
+.assistant-error ul { margin: 9px 0; padding-left: 20px; }
+.assistant-error-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 9px; margin-top: 12px; }
+.assistant-error-actions .primary-button, .assistant-error-actions .secondary-button { margin-top: 0; }
 .assistant-preview { margin-top: 20px; padding: 16px; border: 1px solid #53698f; border-radius: 12px; background: linear-gradient(180deg, #121b2a, #0d131d); box-shadow: 0 0 0 1px rgba(124,156,255,.06) inset; }
 .assistant-preview h3, .assistant-preview h4 { margin: 0 0 8px; }
 .assistant-preview h4 { margin-top: 14px; color: var(--accent-strong); font-size: 12px; }
@@ -177,3 +180,13 @@ button { color: inherit; }
 @media (max-width: 1120px) { .workspace { grid-template-columns: minmax(540px, 1fr) 350px; } .metadata-card { padding: 15px; } .documentation-card { padding: 18px 17px 40px; } }
 @media (max-width: 720px), (max-height: 640px) { .modal-backdrop { padding: 0; } .assistant-dialog { width: 100%; height: 100%; min-height: 0; border-radius: 0; } .assistant-header { padding: 15px 16px 10px; } .assistant-context { padding: 0 16px 11px; } .assistant-thread { padding: 14px 16px 20px; } .assistant-composer-wrap { padding: 11px 12px 12px; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
+
+.assistant-session-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
+#assistant-progress { flex: 1; font-size: 12px; color: var(--text-muted, #8da2c5); }
+.assistant-session-actions button { padding: 6px 10px; font-size: 12px; }
+
+.reference-dialog { color: var(--text, #eef4ff); background: #182234; border: 1px solid #52627a; border-radius: 12px; width: min(760px, 90vw); max-height: 85vh; overflow: auto; padding: 24px; box-shadow: 0 20px 80px #0009; }
+.reference-dialog::backdrop { background: #050910bb; }
+.reference-dialog li, .reference-dialog p { overflow-wrap: anywhere; line-height: 1.5; }
+.reference-dialog footer { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
+.reference-dialog button { margin: 4px; }

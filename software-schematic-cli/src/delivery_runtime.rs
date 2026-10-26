@@ -53,6 +53,19 @@ Visualize settled slices with small typed proposals. Wait for approval or reject
 Continue until no material gap remains and the developer explicitly confirms the model feels complete. Then summarize it and offer two equivalent next steps: click Play for the current browser selection, or invoke `plan` and describe the diagram node or label naturally. Both paths create the same versioned build plan; design itself never starts a build.
 "#;
 
+const LEGACY_PLAN_SKILL: &str = r#"---
+name: plan
+description: Create a versioned, selected-boundary build plan from a natural-language diagram node or label.
+---
+Begin with `get_delivery_capabilities`; require `versionedBuildPlans` and `naturalLanguagePlanScope`, verify project identity, and use the current published graph and source-manifest revisions. Refuse to plan while the browser reports unsaved documents.
+
+Pass the developer's natural-language target to `create_build_plan`. If it returns candidates, show only the short numbered labels and composition breadcrumbs, ask for a number, then repeat with that candidate's `selectedScopeRef`. Never ask for a URN, path, or XML ID.
+
+The selected boundary is authoritative. A pool means its service descendants and downward compositions. A node means that node, its contained items, attached events, incident edges, one connected layer, and eligible downward compositions. Never expand upward. Only `new` and `modify` are work; `open` and `locked` remain context or exclusions.
+
+If the server says the selected scope changed, retain the returned latest version as `expectedPriorVersion`, ask whether this is a Major, Minor, or Fix version, and retry with that semantic bump. An unchanged incomplete or failed plan resumes its existing version. Report only the concise scope label, semantic version, and state. Do not generate a task-launching script or begin implementation.
+"#;
+
 pub const PLAN_SKILL: &str = r#"---
 name: plan
 description: Create a versioned, selected-boundary build plan from a natural-language diagram node or label.
@@ -60,6 +73,8 @@ description: Create a versioned, selected-boundary build plan from a natural-lan
 Begin with `get_delivery_capabilities`; require `versionedBuildPlans` and `naturalLanguagePlanScope`, verify project identity, and use the current published graph and source-manifest revisions. Refuse to plan while the browser reports unsaved documents.
 
 Pass the developer's natural-language target to `create_build_plan`. If it returns candidates, show only the short numbered labels and composition breadcrumbs, ask for a number, then repeat with that candidate's `selectedScopeRef`. Never ask for a URN, path, or XML ID.
+
+Graph ownership uses `CONTAINS`; exploded processes use `REFERENCES` (`COMPOSES_TO` is a legacy query alias). Use returned package/process breadcrumbs and name/Markdown evidence to distinguish service matches. An uncreated composition remains a discoverable anchor with a diagnostic; return to design for missing process behavior.
 
 The selected boundary is authoritative. A pool means its service descendants and downward compositions. A node means that node, its contained items, attached events, incident edges, one connected layer, and eligible downward compositions. Never expand upward. Only `new` and `modify` are work; `open` and `locked` remain context or exclusions.
 
@@ -119,7 +134,7 @@ pub fn install_skill_adapters(project: &Path) -> Result<()> {
     ] {
         for (name, content, legacy) in [
             ("design", DESIGN_SKILL, &[LEGACY_DESIGN_SKILL][..]),
-            ("plan", PLAN_SKILL, &[][..]),
+            ("plan", PLAN_SKILL, &[LEGACY_PLAN_SKILL][..]),
             ("build", BUILD_SKILL, &[LEGACY_BUILD_SKILL][..]),
         ] {
             let path = if filename == "SKILL.md" {
@@ -175,6 +190,16 @@ mod tests {
                 expected
             );
         }
+    }
+
+    #[test]
+    fn upgrade_refreshes_the_previous_plan_adapter() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join(".codex/skills/plan/SKILL.md");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, LEGACY_PLAN_SKILL).unwrap();
+        install_skill_adapters(directory.path()).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), PLAN_SKILL);
     }
 
     #[test]

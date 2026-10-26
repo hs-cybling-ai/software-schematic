@@ -11,8 +11,11 @@
       <header class="topbar">
         <div class="brand"><span class="brand-mark">SS</span><span>Software Schematic</span></div>
         <div class="topbar-actions">
-          <button id="new-cmmn" class="secondary-button compact" title="Create or open a CMMN business anchor">New CMMN anchor</button>
+          <button id="undo-model" class="secondary-button compact" disabled>Undo</button>
+          <button id="redo-model" class="secondary-button compact" disabled>Redo</button>
+          <button id="reference-library" class="secondary-button compact">Diagrams and archives</button>
           <button id="return-to-anchor" class="secondary-button compact hidden" title="Return to the originating CMMN business need">Return to business need</button>
+          <button id="assistant-review-pending" class="secondary-button compact hidden">Review suggested changes</button>
           <button id="assistant-revert" class="secondary-button compact hidden" title="Revert the most recent assistant change">Revert assistant change</button>
           <div id="build-version-controls" class="build-version-controls hidden" role="group" aria-label="Build plan version change">
             <button type="button" data-build-bump="major" title="Breaking scope or contract change">Major</button>
@@ -77,11 +80,12 @@
           <header class="assistant-header"><div><div class="eyebrow">Design interview</div><h2 id="assistant-title">Continue diagram design</h2></div><button id="assistant-close" type="button" class="icon-button" title="Close assistant" aria-label="Close assistant"><i data-lucide="x"></i></button></header>
           <div class="assistant-context">
             <p id="assistant-scope" class="assistant-scope"></p>
+            <div class="assistant-session-actions"><span id="assistant-progress" role="status">0/4 questions · Saved locally</span><button id="assistant-draw" type="button" class="primary-button">Draw now</button><button id="assistant-export" type="button" class="secondary-button">Export notes</button><button id="assistant-recover" type="button" class="secondary-button hidden">Recover interrupted drawing</button><button id="assistant-fresh" type="button" class="secondary-button" title="Delete this object’s saved interview and start fresh">Start fresh</button></div>
             <p id="assistant-disclosure" class="assistant-disclosure">The selected provider receives active diagram structure and relevant Markdown. No credential is sent to the browser.</p>
           </div>
           <div id="assistant-thread" class="assistant-thread" tabindex="-1">
             <div id="assistant-transcript" class="assistant-transcript" aria-live="polite"></div>
-            <div id="assistant-error" class="assistant-error hidden" role="alert"></div>
+            <div id="assistant-error" class="assistant-error hidden" role="alert" tabindex="-1"></div>
             <section id="assistant-preview" class="assistant-preview hidden" aria-live="polite" aria-labelledby="assistant-preview-title"></section>
           </div>
           <div class="assistant-composer-wrap">

@@ -1221,7 +1221,7 @@ mod tests {
             interview_id: "interview-1".into(),
             project_id: "project-1".into(),
             origin: "codex".into(),
-            operation_registry_version: "2.0".into(),
+            operation_registry_version: crate::assistant::SCHEMA_VERSION.into(),
             source_revisions: BTreeMap::from([("main.bpmn".into(), "sha256:one".into())]),
             diagram_path: "main.bpmn".into(),
             summary: "Add one task".into(),

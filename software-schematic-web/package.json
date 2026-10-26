@@ -5,6 +5,8 @@
   "license": "Apache-2.0",
   "type": "module",
   "scripts": {
+    "generate:assistant-capabilities": "node scripts/generate-assistant-capabilities.mjs",
+    "prebuild": "npm run generate:assistant-capabilities",
     "build": "vite build",
     "test": "vitest run"
   },

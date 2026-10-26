@@ -3,7 +3,9 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import CmmnModdle from 'cmmn-moddle/lib/simple.js';
 import ssw from '../src/ssw-cmmn-moddle.json';
-import { cmmnDefinitionFor, cmmnLabelFor, cmmnMetadataFor, updateCmmnProperties } from '../src/diagram-adapters.ts';
+import { executeModelerOperation } from '../src/assistant.js';
+import { resolveCmmnElementName, validatePackageName } from '../src/core.js';
+import { cmmnDefinitionFor, cmmnIsInlineCase, cmmnIsComposable, cmmnPackageForElement, cmmnLabelFor, cmmnMetadataFor, updateCmmnProperties } from '../src/diagram-adapters.ts';
 
 const readFixture = (name) => readFileSync(resolve(import.meta.dirname, `fixtures/cmmn/${name}.cmmn`), 'utf8');
 
@@ -67,5 +69,70 @@ describe('CMMN authored identity', () => {
     expect(updateProperties).toHaveBeenCalledWith(shape, { name: 'Birth onboarding' });
     updateCmmnProperties(modeler, edge, { name: 'Provisioning trace' });
     expect(updateProperties).toHaveBeenCalledWith(association, { name: 'Provisioning trace' }, edge);
+  });
+});
+
+describe('CMMN case package inheritance', () => {
+  it('inherits the architectural package through nested stages independently of labels', () => {
+    const casePlan = { $type: 'cmmn:Stage', $parent: { $type: 'cmmn:Case' }, name: 'Customer Onboarding', architecturalName: 'acme.customer.onboarding' };
+    const stage = { $type: 'cmmn:Stage', $parent: casePlan };
+    const task = { businessObject: { $type: 'cmmn:PlanItem', $parent: stage } };
+    const packageName = cmmnPackageForElement({ getDefinitions: () => ({ packageName: 'other.package' }) }, 'main.cmmn', task);
+    expect(packageName).toBe(validatePackageName(casePlan.architecturalName));
+    expect(resolveCmmnElementName('StartOnboarding', { packageName, reusable: true })).toBe('acme.customer.onboarding.StartOnboarding');
+  });
+  it('resolves fully qualified processes in an unnamed root', () => {
+    const packageName = cmmnPackageForElement({ getDefinitions: () => ({ cases: [{ name: 'Business Need' }] }) }, 'main.cmmn');
+    expect(packageName).toBe('');
+    expect(resolveCmmnElementName('acme.StartOnboarding', { packageName, reusable: true })).toBe('acme.StartOnboarding');
+    expect(() => resolveCmmnElementName('StartOnboarding', { packageName, reusable: true })).toThrow();
+  });
+});
+
+describe('CMMN inline and external cases', () => {
+  it('recognizes actual moddle case-plan models as inline stages', async () => {
+    const { definitions } = await parse(new CmmnModdle({ ssw }), readFixture('valid'));
+    const casePlan = definitions.cases[0].casePlanModel;
+    expect(casePlan.$type).toBe('cmmn:Stage');
+    expect(cmmnIsInlineCase(casePlan)).toBe(true);
+    expect(cmmnIsComposable({ businessObject: casePlan })).toBe(false);
+    const external = casePlan.planItems.find((item) => item.definitionRef.$type === 'cmmn:CaseTask');
+    expect(cmmnIsComposable({ businessObject: external })).toBe(true);
+  });
+  it('keeps expanded and collapsed stages inline while processes and Case Tasks link out', () => {
+    for (const isCollapsed of [true, false]) {
+      expect(cmmnIsComposable({ businessObject: { $type: 'cmmn:PlanItem', di: { isCollapsed }, definitionRef: { $type: 'cmmn:Stage' } } })).toBe(false);
+    }
+    expect(cmmnIsComposable({ businessObject: { $type: 'cmmn:PlanItem', definitionRef: { $type: 'cmmn:ProcessTask' } } })).toBe(true);
+  });
+});
+
+
+describe('assistant CMMN containment', () => {
+  it('places plan items in the semantic case plan so they persist across serialization', async () => {
+    const moddle = new CmmnModdle({ ssw });
+    const { definitions } = await parse(moddle, readFixture('roundtrip'));
+    const casePlan = definitions.cases[0].casePlanModel;
+    const parent = { id: casePlan.id, businessObject: casePlan };
+    const diagramRoot = { id: 'Diagram', businessObject: definitions.CMMNDI?.diagrams?.[0] || { $type: 'cmmndi:CMMNDiagram' } };
+    const task = moddle.create('cmmn:HumanTask', { id: 'Definition_New' });
+    const item = moddle.create('cmmn:PlanItem', { id: 'Generated', definitionRef: task });
+    const shape = { id: 'Generated', businessObject: item };
+    let chosenParent;
+    const services = {
+      elementRegistry: { getAll: () => [diagramRoot, parent] },
+      canvas: { getRootElement: () => diagramRoot },
+      elementFactory: { createPlanItemShape: () => shape },
+      modeling: {
+        createShape: (value, position, owner) => { chosenParent = owner; owner.businessObject.get('planItems').push(item); owner.businessObject.get('planItemDefinitions').push(task); item.$parent = owner.businessObject; task.$parent = owner.businessObject; return value; },
+        updateProperties: (value, properties) => { Object.assign(value.businessObject, properties); },
+      },
+    };
+    executeModelerOperation({ type: 'add_plan_item', cmmnType: 'cmmn:HumanTask', nodeId: 'SavedTask', label: 'Review design' }, { modeler: { get: name => services[name] } });
+    expect(chosenParent).toBe(parent);
+    const xml = await serialize(moddle, definitions);
+    const reloaded = await parse(new CmmnModdle({ ssw }), xml);
+    expect(reloaded.definitions.cases[0].casePlanModel.planItems.find(value => value.id === 'SavedTask').definitionRef.$type).toBe('cmmn:HumanTask');
+    expect(reloaded.warnings).toEqual([]);
   });
 });

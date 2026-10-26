@@ -1,6 +1,7 @@
 import { architecturalName, collisionKey, compositionFolderForQualifiedName, diagramKind, memberNameFromElementName, owningProcessName, packageNameForCmmnPath, validateCmmnElementName, validateElementName, validateQualifiedProcessName } from './core.js';
+import capabilityManifest from './assistant-capabilities.json';
 
-export const ASSISTANT_SCHEMA_VERSION = '2.0';
+export const ASSISTANT_SCHEMA_VERSION = capabilityManifest.version;
 export const MAX_CONTEXT_BYTES = 256 * 1024;
 export const MAX_OPERATIONS = 64;
 
@@ -13,32 +14,15 @@ export function assistantComposerIntent(event, value, phase = 'interview') {
 }
 
 const ID = /^[A-Za-z][A-Za-z0-9_-]*$/;
-const TYPES = new Set(['bpmn:Task', 'bpmn:UserTask', 'bpmn:ServiceTask', 'bpmn:ManualTask', 'bpmn:SubProcess', 'bpmn:CallActivity', 'bpmn:StartEvent', 'bpmn:EndEvent', 'bpmn:ExclusiveGateway', 'bpmn:ParallelGateway']);
+const BPMN_SHAPES = new Map(capabilityManifest.bpmn.shapes.map((shape) => [shape.type, shape]));
+const BPMN_CONNECTIONS = new Set(capabilityManifest.bpmn.connections.map((connection) => connection.type));
+const BPMN_EVENT_DEFINITIONS = new Set(capabilityManifest.bpmn.eventDefinitions);
 const CMMN_TYPES = new Set(['cmmn:Task', 'cmmn:HumanTask', 'cmmn:ProcessTask', 'cmmn:CaseTask', 'cmmn:Stage', 'cmmn:Milestone', 'cmmn:EventListener']);
 export const DIAGRAM_OPERATION_REGISTRY = Object.freeze({
   version: ASSISTANT_SCHEMA_VERSION,
-  operations: Object.freeze({
-    replace_node_type: { diagrams: ['bpmn'], preview: true, apply: true, undo: true, rollback: true },
-    update_node_label: { diagrams: ['bpmn', 'cmmn'], preview: true, apply: true, undo: true, rollback: true },
-    update_node_name: { diagrams: ['bpmn', 'cmmn'], preview: true, apply: true, undo: true, rollback: true },
-    set_node_status: { diagrams: ['bpmn', 'cmmn'], preview: true, apply: true, undo: true, rollback: true },
-    set_process_reference: { diagrams: ['bpmn', 'cmmn'], preview: true, apply: true, undo: true, rollback: true },
-    create_process: { diagrams: ['bpmn'], preview: true, apply: true, undo: true, rollback: true },
-    open_process: { diagrams: ['bpmn'], preview: true, apply: true, undo: true, rollback: true },
-    rename_process: { diagrams: ['bpmn'], preview: true, apply: true, undo: true, rollback: true },
-    add_flow_node: { diagrams: ['bpmn'], preview: true, apply: true, undo: true, rollback: true },
-    connect_sequence_flow: { diagrams: ['bpmn'], preview: true, apply: true, undo: true, rollback: true },
-    add_participant: { diagrams: ['bpmn'], preview: true, apply: true, undo: true, rollback: true },
-    connect_message_flow: { diagrams: ['bpmn'], preview: true, apply: true, undo: true, rollback: true },
-    move_element: { diagrams: ['bpmn', 'cmmn'], preview: true, apply: true, undo: true, rollback: true },
-    remove_element: { diagrams: ['bpmn', 'cmmn'], preview: true, apply: true, undo: true, rollback: true },
-    disconnect_flow: { diagrams: ['bpmn', 'cmmn'], preview: true, apply: true, undo: true, rollback: true },
-    add_plan_item: { diagrams: ['cmmn'], preview: true, apply: true, undo: true, rollback: true },
-    connect_cmmn: { diagrams: ['cmmn'], preview: true, apply: true, undo: true, rollback: true },
-    replace_diagram_markdown: { diagrams: ['bpmn', 'cmmn'], preview: true, apply: true, undo: true, rollback: true },
-    replace_node_markdown: { diagrams: ['bpmn', 'cmmn'], preview: true, apply: true, undo: true, rollback: true },
-    replace_edge_markdown: { diagrams: ['bpmn', 'cmmn'], preview: true, apply: true, undo: true, rollback: true },
-  }),
+  digest: capabilityManifest.digest,
+  operations: Object.freeze(capabilityManifest.operations),
+  bpmn: Object.freeze(capabilityManifest.bpmn),
 });
 const OPERATIONS = new Set(Object.keys(DIAGRAM_OPERATION_REGISTRY.operations));
 
@@ -68,7 +52,36 @@ export function assertRevertRevision(expectedRevision, currentRevision) {
   }
 }
 
+export function normalizeBpmnOperation(operation) {
+  if (operation.type === 'add_flow_node') return {
+    type: 'add_bpmn_element', diagramPath: operation.diagramPath,
+    elementId: operation.nodeId, bpmnType: operation.bpmnType,
+    parentId: null, attachToId: null,
+    properties: { name: operation.label || null, architecturalName: operation.name || null },
+    eventDefinitions: [], x: operation.x, y: operation.y, isExpanded: null,
+  };
+  if (operation.type === 'add_participant') return {
+    type: 'add_bpmn_element', diagramPath: operation.diagramPath,
+    elementId: operation.participantId, bpmnType: 'bpmn:Participant',
+    parentId: null, attachToId: null, properties: { name: operation.label || null },
+    eventDefinitions: [], x: operation.x, y: operation.y, isExpanded: false,
+  };
+  if (operation.type === 'connect_sequence_flow') return {
+    type: 'connect_bpmn', diagramPath: operation.diagramPath,
+    connectionId: operation.flowId, bpmnType: 'bpmn:SequenceFlow',
+    sourceId: operation.sourceId, targetId: operation.targetId, properties: {},
+  };
+  if (operation.type === 'connect_message_flow') return {
+    type: 'connect_bpmn', diagramPath: operation.diagramPath,
+    connectionId: operation.flowId, bpmnType: 'bpmn:MessageFlow',
+    sourceId: operation.sourceId, targetId: operation.targetId,
+    properties: { name: operation.label || null },
+  };
+  return operation;
+}
+
 export function executeModelerOperation(operation, tab, { renderStatus = () => {} } = {}) {
+  operation = normalizeBpmnOperation(operation);
   const registry = tab.modeler.get('elementRegistry');
   const modeling = tab.modeler.get('modeling');
   if (operation.type === 'replace_node_type') tab.modeler.get('bpmnReplace').replaceElement(registry.get(operation.nodeId), { type: operation.bpmnType });
@@ -82,6 +95,30 @@ export function executeModelerOperation(operation, tab, { renderStatus = () => {
     renderStatus(tab, element);
   }
   else if (operation.type === 'set_process_reference') tab.adapter.updateName(registry.get(operation.nodeId), operation.qualifiedName);
+  else if (operation.type === 'add_bpmn_element') {
+    const elementFactory = tab.modeler.get('elementFactory');
+    const canvas = tab.modeler.get('canvas');
+    const parent = operation.parentId ? registry.get(operation.parentId) : canvas.getRootElement();
+    const attachTo = operation.attachToId ? registry.get(operation.attachToId) : null;
+    const target = attachTo || parent;
+    const descriptor = BPMN_SHAPES.get(operation.bpmnType);
+    if (!descriptor || !target) throw new Error(`Cannot create ${operation.bpmnType}: required parent or attachment is unavailable`);
+    const factory = operation.bpmnType === 'bpmn:Participant' && elementFactory.createParticipantShape ? 'createParticipantShape' : 'createShape';
+    const shape = elementFactory[factory]({ type: operation.bpmnType, id: operation.elementId, isExpanded: operation.isExpanded ?? true });
+    const created = modeling.createShape(shape, { x: operation.x || 180, y: operation.y || 160 }, target, attachTo ? { attach: true } : undefined);
+    const properties = Object.fromEntries(Object.entries(operation.properties || {}).filter(([, value]) => value !== null && value !== undefined));
+    if (operation.eventDefinitions?.length) {
+      const bpmnFactory = tab.modeler.get('bpmnFactory');
+      properties.eventDefinitions = operation.eventDefinitions.map((type) => bpmnFactory.create(type));
+    }
+    if (Object.keys(properties).length) modeling.updateProperties(created, properties);
+  }
+  else if (operation.type === 'connect_bpmn') {
+    const connection = modeling.connect(registry.get(operation.sourceId), registry.get(operation.targetId), { type: operation.bpmnType, id: operation.connectionId });
+    const properties = Object.fromEntries(Object.entries(operation.properties || {}).filter(([, value]) => value !== null && value !== undefined));
+    if (connection && Object.keys(properties).length) modeling.updateProperties(connection, properties);
+  }
+  else if (operation.type === 'update_bpmn_properties') modeling.updateProperties(registry.get(operation.elementId), operation.properties || {});
   else if (operation.type === 'add_flow_node') {
     const elementFactory = tab.modeler.get('elementFactory'); const root = tab.modeler.get('canvas').getRootElement();
     const shape = elementFactory.createShape({ type: operation.bpmnType, id: operation.nodeId });
@@ -103,7 +140,9 @@ export function executeModelerOperation(operation, tab, { renderStatus = () => {
   } else if (operation.type === 'remove_element') modeling.removeElements([registry.get(operation.elementId)]);
   else if (operation.type === 'disconnect_flow') modeling.removeConnection(registry.get(operation.flowId));
   else if (operation.type === 'add_plan_item') {
-    const elementFactory = tab.modeler.get('elementFactory'); const root = tab.modeler.get('canvas').getRootElement();
+    const elementFactory = tab.modeler.get('elementFactory');
+    const root = registry.getAll().find(element => element.businessObject?.$type === 'cmmn:CasePlanModel' || (element.businessObject?.$type === 'cmmn:Stage' && element.businessObject.$parent?.$type === 'cmmn:Case'));
+    if (!root) throw new Error('Cannot create a CMMN task without an owning case plan');
     const shape = elementFactory.createPlanItemShape(operation.cmmnType);
     const created = modeling.createShape(shape, { x: operation.x || 220, y: operation.y || 180 }, root);
     modeling.updateProperties(created, { id: operation.nodeId, name: operation.label || undefined, architecturalName: operation.name || undefined });
@@ -363,13 +402,14 @@ export function validateProposal(proposal, snapshot, { currentRevision = snapsho
     }
   }
   for (const operation of proposal.operations) {
+    const operationKind = diagramKind(operation.diagramPath || snapshot.diagramPath);
     if (!OPERATIONS.has(operation.type)) throw new Error(`Unsupported operation: ${operation.type}`);
     if (elementScoped) {
       const operationDiagram = operation.diagramPath ? normalizeAssistantPath(operation.diagramPath) : activeDiagramPath;
       if (operationDiagram === activeDiagramPath) {
         const targetsPrimary = ['replace_node_type', 'update_node_label', 'update_node_name', 'set_node_status', 'set_process_reference', 'replace_node_markdown'].includes(operation.type)
           ? operation.nodeId === primaryElementId
-          : ['move_element', 'remove_element'].includes(operation.type)
+          : ['move_element', 'remove_element', 'update_bpmn_properties'].includes(operation.type)
             ? operation.elementId === primaryElementId
             : operation.type === 'replace_edge_markdown'
               ? operation.edgeId === primaryElementId
@@ -380,6 +420,7 @@ export function validateProposal(proposal, snapshot, { currentRevision = snapsho
       }
     }
     if (Object.hasOwn(operation, 'xml') || Object.hasOwn(operation, 'rawXml')) throw new Error('Providers cannot supply raw diagram XML');
+    if (operation.properties) validateBpmnProperties(operation.properties, operation.bpmnType || nodes.get(operation.elementId)?.type);
     if (operation.diagramPath) {
       const path = normalizeAssistantPath(operation.diagramPath);
       if (!allowedDiagramPaths.has(path)) throw new Error(`Diagram path is outside this proposal scope: ${path}`);
@@ -408,7 +449,7 @@ export function validateProposal(proposal, snapshot, { currentRevision = snapsho
     }
     if (operation.type === 'add_flow_node') {
       if (!ID.test(operation.nodeId) || ids.has(operation.nodeId)) throw new Error(`Duplicate or invalid created ID: ${operation.nodeId}`);
-      if (!TYPES.has(operation.bpmnType)) throw new Error(`Unsupported BPMN type: ${operation.bpmnType}`);
+      if (!BPMN_SHAPES.has(operation.bpmnType)) throw new Error(`Unsupported non-standard BPMN type: ${operation.bpmnType}`);
       ids.add(operation.nodeId);
       if (operation.name) {
         const name = validateElementName(operation.name);
@@ -419,7 +460,7 @@ export function validateProposal(proposal, snapshot, { currentRevision = snapsho
       createdDocumentedNodes.add(operation.nodeId);
     }
     if (operation.type === 'add_plan_item') {
-      if (snapshot.diagramKind !== 'cmmn') throw new Error('CMMN plan items may only be added to a CMMN diagram');
+      if (operationKind !== 'cmmn') throw new Error('CMMN plan items may only be added to a CMMN diagram');
       if (!ID.test(operation.nodeId) || ids.has(operation.nodeId)) throw new Error(`Duplicate or invalid created ID: ${operation.nodeId}`);
       if (!CMMN_TYPES.has(operation.cmmnType)) throw new Error(`Unsupported CMMN type: ${operation.cmmnType}`);
       if (operation.name) {
@@ -432,7 +473,7 @@ export function validateProposal(proposal, snapshot, { currentRevision = snapsho
     }
     if (operation.type === 'update_node_name') {
       const target = nodes.get(operation.nodeId);
-      if (snapshot.diagramKind === 'cmmn') {
+      if (operationKind === 'cmmn') {
         if (target?.type === 'cmmn:ProcessTask') validateQualifiedProcessName(operation.name);
         else validateCmmnElementName(operation.name);
       } else {
@@ -443,7 +484,31 @@ export function validateProposal(proposal, snapshot, { currentRevision = snapsho
     }
     if (operation.type === 'set_node_status' && !['open', 'new', 'modify', 'locked'].includes(operation.status)) throw new Error(`Unsupported node status: ${operation.status}`);
     if (operation.type === 'rename_process' && operation.oldQualifiedName !== snapshot.processName) throw new Error('Process rename does not match the active scoped identity');
-    if (operation.type === 'replace_node_type' && !TYPES.has(operation.bpmnType)) throw new Error(`Unsupported BPMN replacement: ${operation.bpmnType}`);
+    if (operation.type === 'replace_node_type' && !BPMN_SHAPES.has(operation.bpmnType)) throw new Error(`Unsupported non-standard BPMN replacement: ${operation.bpmnType}`);
+    if (operation.type === 'add_bpmn_element') {
+      if (!ID.test(operation.elementId) || ids.has(operation.elementId)) throw new Error(`Duplicate or invalid created ID: ${operation.elementId}`);
+      const descriptor = BPMN_SHAPES.get(operation.bpmnType);
+      if (!descriptor) throw new Error(`Unsupported non-standard BPMN type: ${operation.bpmnType}`);
+      if (operation.parentId && !ids.has(operation.parentId)) throw new Error(`Unknown BPMN parent: ${operation.parentId}`);
+      if (operation.attachToId && !ids.has(operation.attachToId)) throw new Error(`Unknown BPMN attachment target: ${operation.attachToId}`);
+      if (descriptor.category === 'attachment' && !operation.attachToId) throw new Error(`${operation.bpmnType} requires attachToId`);
+      if (operation.eventDefinitions?.some((type) => !BPMN_EVENT_DEFINITIONS.has(type))) throw new Error('BPMN event definition is not a standard advertised type');
+      ids.add(operation.elementId);
+      nodes.set(operation.elementId, { id: operation.elementId, type: operation.bpmnType, name: operation.properties?.architecturalName || null, label: operation.properties?.name || '', status: 'open' });
+      if (['activity', 'event'].includes(descriptor.category)) createdDocumentedNodes.add(operation.elementId);
+    }
+    if (operation.type === 'connect_bpmn') {
+      if (!ID.test(operation.connectionId) || ids.has(operation.connectionId)) throw new Error(`Duplicate or invalid connection ID: ${operation.connectionId}`);
+      if (!BPMN_CONNECTIONS.has(operation.bpmnType)) throw new Error(`Unsupported non-standard BPMN connection: ${operation.bpmnType}`);
+      if (!ids.has(operation.sourceId) || !ids.has(operation.targetId)) throw new Error('BPMN connection references an unknown element');
+      ids.add(operation.connectionId);
+      nodes.set(operation.connectionId, { id: operation.connectionId, type: operation.bpmnType, name: null, label: operation.properties?.name || '', status: 'open', source: operation.sourceId, target: operation.targetId });
+      if (operation.bpmnType === 'bpmn:MessageFlow') createdMessageFlows.add(operation.connectionId);
+    }
+    if (operation.type === 'update_bpmn_properties') {
+      if (!ids.has(operation.elementId)) throw new Error(`Unknown element: ${operation.elementId}`);
+      if (nodes.get(operation.elementId)?.status === 'locked') throw new Error(`Locked element cannot be changed: ${operation.elementId}`);
+    }
     if (operation.type === 'connect_sequence_flow') {
       if (!ID.test(operation.flowId) || ids.has(operation.flowId)) throw new Error(`Duplicate or invalid flow ID: ${operation.flowId}`);
       if (!ids.has(operation.sourceId) || !ids.has(operation.targetId)) throw new Error('Sequence flow references an unknown node');
@@ -451,13 +516,13 @@ export function validateProposal(proposal, snapshot, { currentRevision = snapsho
       nodes.set(operation.flowId, { id: operation.flowId, type: 'bpmn:SequenceFlow', name: null, label: '', status: 'open' });
     }
     if (operation.type === 'add_participant') {
-      if (snapshot.diagramKind === 'cmmn') throw new Error('BPMN participants may only be added to a BPMN diagram');
+      if (operationKind === 'cmmn') throw new Error('BPMN participants may only be added to a BPMN diagram');
       if (!ID.test(operation.participantId) || ids.has(operation.participantId)) throw new Error(`Duplicate or invalid participant ID: ${operation.participantId}`);
       ids.add(operation.participantId);
       nodes.set(operation.participantId, { id: operation.participantId, type: 'bpmn:Participant', name: null, label: operation.label || '', status: 'open' });
     }
     if (operation.type === 'connect_message_flow') {
-      if (snapshot.diagramKind === 'cmmn') throw new Error('BPMN message flows may only be added to a BPMN diagram');
+      if (operationKind === 'cmmn') throw new Error('BPMN message flows may only be added to a BPMN diagram');
       if (!ID.test(operation.flowId) || ids.has(operation.flowId)) throw new Error(`Duplicate or invalid message flow ID: ${operation.flowId}`);
       if (!ids.has(operation.sourceId) || !ids.has(operation.targetId)) throw new Error('Message flow references an unknown activity or participant');
       const source = nodes.get(operation.sourceId); const target = nodes.get(operation.targetId);
@@ -477,7 +542,7 @@ export function validateProposal(proposal, snapshot, { currentRevision = snapsho
     }
     if (operation.type === 'disconnect_flow') {
       const target = nodes.get(operation.flowId);
-      if (!target || !['bpmn:SequenceFlow', 'bpmn:MessageFlow', 'cmmn:Association'].includes(target.type)) throw new Error(`Unknown connection: ${operation.flowId}`);
+      if (!target || !(BPMN_CONNECTIONS.has(target.type) || target.type === 'cmmn:Association')) throw new Error(`Unknown connection: ${operation.flowId}`);
       if (target.status === 'locked') throw new Error(`Locked connection cannot be removed: ${operation.flowId}`);
       ids.delete(operation.flowId); nodes.delete(operation.flowId);
     }
@@ -493,7 +558,7 @@ export function validateProposal(proposal, snapshot, { currentRevision = snapsho
       documentedNodes.add(operation.nodeId);
     }
     if (operation.type === 'connect_cmmn') {
-      if (snapshot.diagramKind !== 'cmmn') throw new Error('CMMN connections may only be added to a CMMN diagram');
+      if (operationKind !== 'cmmn') throw new Error('CMMN connections may only be added to a CMMN diagram');
       if (!ID.test(operation.connectionId) || ids.has(operation.connectionId)) throw new Error(`Duplicate or invalid connection ID: ${operation.connectionId}`);
       if (!ids.has(operation.sourceId) || !ids.has(operation.targetId)) throw new Error('CMMN connection references an unknown node');
       ids.add(operation.connectionId);
@@ -508,6 +573,19 @@ export function validateProposal(proposal, snapshot, { currentRevision = snapsho
 function isConciseLabel(value) {
   const label = String(value || '').trim();
   return Boolean(label) && label.length <= 80 && label.split(/\s+/).length <= 12 && !label.includes('\n');
+}
+
+function validateBpmnProperties(properties, bpmnType) {
+  if (!properties || Array.isArray(properties) || typeof properties !== 'object') throw new Error('BPMN properties must be a typed object');
+  const unsafe = /^(xml|rawXml|extensionElements|script|conditionExpression|expression|body|password|credential|token|apiKey|secret)$/i;
+  const descriptor = BPMN_SHAPES.get(bpmnType) || capabilityManifest.bpmn.connections.find((entry) => entry.type === bpmnType);
+  const allowed = new Set([...(descriptor?.properties || []).map((property) => property.name), 'name', 'architecturalName', 'implementationStatus']);
+  for (const [key, value] of Object.entries(properties)) {
+    if (unsafe.test(key)) throw new Error(`Executable or unregistered BPMN property is not allowed: ${key}`);
+    if (descriptor && !allowed.has(key)) throw new Error(`Property ${key} is not advertised for ${bpmnType}`);
+    const primitive = value == null || ['string', 'number', 'boolean'].includes(typeof value);
+    if (!primitive && !(Array.isArray(value) && value.every((item) => item == null || ['string', 'number', 'boolean'].includes(typeof item)))) throw new Error(`BPMN property ${key} must contain bounded typed values`);
+  }
 }
 
 export function proposalGroups(proposal) {
@@ -534,6 +612,9 @@ export function describeOperation(operation) {
     case 'connect_sequence_flow': return `Connect ${operation.sourceId} → ${operation.targetId}`;
     case 'add_participant': return `Add external participant ${operation.participantId} (“${operation.label}”)`;
     case 'connect_message_flow': return `Connect “${operation.label}” message flow ${operation.sourceId} ⇄ ${operation.targetId}`;
+    case 'add_bpmn_element': return `Add ${operation.bpmnType.replace('bpmn:', '')} ${operation.elementId}${operation.properties?.name ? ` (“${operation.properties.name}”)` : ''}`;
+    case 'connect_bpmn': return `Connect ${operation.sourceId} → ${operation.targetId} with ${operation.bpmnType.replace('bpmn:', '')} ${operation.connectionId}`;
+    case 'update_bpmn_properties': return `Update BPMN properties for ${operation.elementId}`;
     case 'move_element': return `Move ${operation.elementId} to (${operation.x}, ${operation.y})`;
     case 'remove_element': return `Remove ${operation.elementId}`;
     case 'disconnect_flow': return `Remove connection ${operation.flowId}`;
@@ -548,5 +629,5 @@ export function describeOperation(operation) {
 
 export function isAssistantEligible(element) {
   const type = element?.businessObject?.definitionRef?.$type || element?.businessObject?.$type;
-  return Boolean(type && !element.waypoints && !element.labelTarget && (TYPES.has(type) || CMMN_TYPES.has(type)));
+  return Boolean(type && !element.waypoints && !element.labelTarget && (BPMN_SHAPES.has(type) || CMMN_TYPES.has(type)));
 }

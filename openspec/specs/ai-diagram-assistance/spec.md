@@ -7,11 +7,11 @@ Provide safe, scoped AI proposals for coordinated Software Schematic diagram and
 ## Requirements
 
 ### Requirement: Scope-aware assistant prompting
-The application SHALL construct one versioned, size-bounded context snapshot when a magic-button invocation opens, using the latest persisted content for that invocation scope. Every normalized diagram element in assistant context SHALL include ID, Type, Label, the single complete Name, Implementation Status, and Documentation when included by scope. Context SHALL NOT contain separate local Name, qualified symbol, composition path, or Documentation-path fields. A node-scoped snapshot SHALL additionally identify the primary node and include its Markdown; a supported edge-scoped snapshot SHALL identify the primary edge and include its Markdown; a diagram-scoped snapshot SHALL treat the complete active diagram as modifiable scope without selecting a primary element. The application SHALL flush pending relevant edits before creating the opening snapshot, SHALL disclose when optional context was truncated, and SHALL keep the snapshot and invocation transcript only for the lifetime of that open assistant invocation. Before generating structured suggestions, the application SHALL refresh the persisted scoped snapshot and revision while retaining only the turns from the current invocation.
+The application SHALL construct one versioned, size-bounded context snapshot when a magic-button invocation opens, using the latest persisted content for that invocation scope. Every normalized diagram element in assistant context SHALL include ID, Type, Label, the single complete Name, Implementation Status, and Documentation when included by scope. Context SHALL NOT contain separate local Name, qualified symbol, composition path, or Documentation-path fields. A node-scoped snapshot SHALL additionally identify the primary node and include its Markdown; a supported edge-scoped snapshot SHALL identify the primary edge and include its Markdown; a diagram-scoped snapshot SHALL treat the complete active diagram as modifiable scope without selecting a primary element. The application SHALL flush pending relevant edits before creating the opening snapshot, SHALL disclose when optional context was truncated, and SHALL save a bounded recovery record for the invocation before advancing its workflow. Before generating structured suggestions, the application SHALL refresh the persisted scoped snapshot and revision while retaining only the turns from the current invocation.
 
 #### Scenario: Node-scoped invocation starts
 - **WHEN** the user activates a node magic action
-- **THEN** a new invocation starts from the latest persisted active diagram context plus the selected node identity, status, and Markdown as the primary target, with no turns or draft proposal from any earlier invocation
+- **THEN** a new invocation starts from the latest persisted active diagram context plus the selected node identity, status, and Markdown as the primary target, resuming only the exact invoked object’s saved session when available
 
 #### Scenario: Node-scoped request is submitted
 - **WHEN** the user submits an interview turn or explicitly requests suggested updates from a node magic action
@@ -19,7 +19,7 @@ The application SHALL construct one versioned, size-bounded context snapshot whe
 
 #### Scenario: Diagram-scoped invocation starts
 - **WHEN** the user activates the diagram magic action
-- **THEN** a new invocation starts from the latest persisted complete active diagram and diagram Markdown with no primary-element restriction and no turns or draft proposal from any earlier invocation
+- **THEN** a new invocation starts from the latest persisted complete active diagram and diagram Markdown with no primary-element restriction and only that diagram magic action’s saved context
 
 #### Scenario: Diagram-scoped request is submitted
 - **WHEN** the user submits an interview turn or explicitly requests suggested updates from the diagram magic action
@@ -45,6 +45,10 @@ The application SHALL construct one versioned, size-bounded context snapshot whe
 - **WHEN** the structural context required to interpret the active diagram cannot fit within configured request limits
 - **THEN** the application refuses the invocation and explains the exceeded limit rather than silently omitting required structure
 
+For magic invocations, automatic transition at the question limit or an earlier Draw now request SHALL be equivalent to an explicit suggestion request. Recovery SHALL require automatic recovery of the saved session for the exact invoked object and a fresh scope/revision snapshot; a deliberate Start fresh SHALL clear only that object’s session.
+
+
+
 ### Requirement: Provider-neutral interview and suggestion modes
 The assistant service SHALL expose provider-neutral conversational and structured-suggestion modes over the same bounded invocation context. Conversational mode SHALL accept the ordered turns from the current invocation and return assistant prose without diagram operations. Structured-suggestion mode SHALL accept that same invocation transcript and a current revision-bound snapshot and SHALL return only the versioned structured plan required by the operation schema. Provider adapters SHALL disable tools and external mutation authority in both modes, and adding a provider SHALL NOT require provider-specific browser behavior.
 
@@ -60,12 +64,16 @@ The assistant service SHALL expose provider-neutral conversational and structure
 - **WHEN** a provider returns structured mutations during conversational mode
 - **THEN** the service rejects or ignores those mutations and exposes no proposal for approval
 
+For magic invocations, automatic transition at the question limit or an earlier Draw now request SHALL be equivalent to an explicit suggestion request. Recovery SHALL require automatic recovery of the saved session for the exact invoked object and a fresh scope/revision snapshot; a deliberate Start fresh SHALL clear only that object’s session.
+
+
+
 ### Requirement: Acute element-scoped mutations
 An element-scoped structured proposal SHALL treat the invoked element as the only mutable element in the active parent diagram. It SHALL permit changes to that element's properties and owned Markdown and MAY create or update a composition directly owned or referenced by that element. It SHALL NOT mutate unrelated peer elements in the parent diagram. A diagram-scoped proposal SHALL be required for changes spanning unrelated parent-diagram elements.
 
 #### Scenario: Node interview proposes a peer change
 - **WHEN** a node-scoped structured plan attempts to rename, move, connect, disconnect, document, or remove an unrelated peer element in the active diagram
-- **THEN** validation rejects the complete proposal and directs the user to invoke diagram-level assistance for multi-element changes
+- **THEN** validation rejects the offending dependency group and directs the user to invoke diagram-level assistance for multi-element changes
 
 #### Scenario: Node becomes a subprocess
 - **WHEN** a node-scoped interview concludes that the invoked node should reference a subprocess and the structured plan updates that node and populates its directly owned composition
@@ -74,6 +82,10 @@ An element-scoped structured proposal SHALL treat the invoked element as the onl
 #### Scenario: Diagram assistance coordinates multiple nodes
 - **WHEN** a diagram-scoped structured plan changes multiple eligible elements in the active diagram
 - **THEN** validation evaluates those operations under the complete-diagram scope
+
+For magic proposals, independent valid groups SHALL survive object-level validation or application failures. Global correlation, source revision, authentication, size/envelope security, and manifest guards SHALL still block the request when invalid. Node scope SHALL remain confined to its invoked object and owned composition; group isolation SHALL NOT broaden it.
+
+
 
 ### Requirement: Provider-neutral structured proposals
 The Rust server SHALL expose a confined assistant-proposal operation backed by a provider-neutral interface and SHALL require the selected provider to return a versioned structured plan containing a summary, assumptions or warnings, and ordered operations from an allowed schema. The first implementation SHALL include an OpenAI Responses API adapter and a deterministic fake provider for tests; adding another provider SHALL NOT require changes to the browser dialog, context schema, plan schema, validators, or executor. The server SHALL reject arbitrary code, shell commands, unrestricted filesystem paths, raw patches, and unsupported operations.
@@ -84,7 +96,7 @@ The Rust server SHALL expose a confined assistant-proposal operation backed by a
 
 #### Scenario: Provider returns invalid output
 - **WHEN** provider output is malformed, exceeds limits, references an unsupported schema version, or contains an unallowed operation
-- **THEN** the server rejects it with a redacted actionable error and no editor or file state changes
+- **THEN** the server rejects it with a redacted actionable error and no changes from rejected groups; independent valid groups remain eligible for preview
 
 #### Scenario: Provider request is cancelled
 - **WHEN** the user cancels an in-progress request
@@ -93,6 +105,10 @@ The Rust server SHALL expose a confined assistant-proposal operation backed by a
 #### Scenario: Provider is not configured
 - **WHEN** the user submits a request without a usable provider and credential configuration
 - **THEN** the dialog explains how to configure assistance without exposing or requesting a credential in browser content
+
+For magic proposals, independent valid groups SHALL survive object-level validation or application failures. Global correlation, source revision, authentication, size/envelope security, and manifest guards SHALL still block the request when invalid. Node scope SHALL remain confined to its invoked object and owned composition; group isolation SHALL NOT broaden it.
+
+
 
 ### Requirement: Allowed diagram operation schema
 The initial operation schema SHALL support replacing an eligible node's BPMN type, changing an eligible node label or complete Name, assigning or preserving a named process reference, creating or opening a composition from a complete process Name, adding supported flow nodes, connecting supported nodes with sequence flows, and replacing diagram or node Markdown. Every operation SHALL use stable element IDs and complete process or member Names and SHALL contain no executable content. Providers SHALL NOT supply composition or Documentation paths. Existing ID, Label, and Name values SHALL be preserved unless an explicit operation changes them.
@@ -114,11 +130,11 @@ The initial operation schema SHALL support replacing an eligible node's BPMN typ
 - **THEN** validation rejects the complete plan before preview or application
 
 ### Requirement: Independent proposal validation
-The application SHALL treat provider output as untrusted and SHALL validate the complete plan before preview and again before application. Validation SHALL confirm schema and request correlation, current source revision, existing references, unique created IDs, permitted BPMN replacements and connections, valid complete Names, configured size and operation limits, and Implementation Status constraints. An operation SHALL NOT modify, replace, delete, relabel, or reconfigure a `locked` element. `new` and `modify` SHALL be supplied as positive authoring hints but SHALL NOT bypass validation.
+The application SHALL treat provider output as untrusted and SHALL validate global request guards and every dependency group before preview and again before application. Validation SHALL confirm schema and request correlation, current source revision, existing references, unique created IDs, permitted BPMN replacements and connections, valid complete Names, configured size and operation limits, and Implementation Status constraints. An operation SHALL NOT modify, replace, delete, relabel, or reconfigure a `locked` element. `new` and `modify` SHALL be supplied as positive authoring hints but SHALL NOT bypass validation.
 
 #### Scenario: Locked node would change
 - **WHEN** any operation would change a node whose live status is `locked`
-- **THEN** the application rejects the complete proposal, identifies the protected node, and makes no changes
+- **THEN** the application rejects the offending dependency group, identifies the protected node, and makes no changes
 
 #### Scenario: Proposal becomes stale
 - **WHEN** the diagram or relevant Markdown revision changes after proposal generation and before approval
@@ -126,10 +142,14 @@ The application SHALL treat provider output as untrusted and SHALL validate the 
 
 #### Scenario: Created identifier conflicts
 - **WHEN** two proposed elements share an ID or a proposed ID already belongs to an incompatible existing element
-- **THEN** validation rejects the complete proposal and identifies the conflict
+- **THEN** validation rejects the offending dependency group and identifies the conflict
+
+For magic proposals, independent valid groups SHALL survive object-level validation or application failures. Global correlation, source revision, authentication, size/envelope security, and manifest guards SHALL still block the request when invalid. Node scope SHALL remain confined to its invoked object and owned composition; group isolation SHALL NOT broaden it.
+
+
 
 ### Requirement: Proposal preview and explicit approval
-The application SHALL show every valid structured proposal inline in the conversation transcript as a human-readable, outlined `Suggested updates` section grouped by affected diagram and documentation file. The section SHALL identify replacements, additions, connections, composition creation or reuse, Markdown changes, assumptions, and warnings. It SHALL contain a prominent `Approve changes` action and a secondary `Continue interview` action, while dialog close remains available without applying changes. Continuing the interview SHALL invalidate the displayed proposal and return focus to the anchored conversation composer; closing SHALL discard the invocation; neither action SHALL mutate project content.
+The application SHALL show every valid structured proposal inline in the conversation transcript as a human-readable, outlined `Suggested updates` section grouped by affected diagram and documentation file. The section SHALL identify replacements, additions, connections, composition creation or reuse, Markdown changes, assumptions, and warnings. It SHALL contain a prominent `Approve changes` action and a secondary `Continue interview` action, while dialog close remains available without applying changes. Continuing the interview SHALL invalidate the displayed proposal and return focus to the anchored conversation composer; closing SHALL suspend and preserve the invocation for object-scoped recovery; neither action SHALL mutate project content.
 
 #### Scenario: Valid proposal is previewed
 - **WHEN** a provider returns a plan that passes validation
@@ -141,7 +161,7 @@ The application SHALL show every valid structured proposal inline in the convers
 
 #### Scenario: User closes a proposal
 - **WHEN** the user closes the dialog while a proposal is displayed
-- **THEN** the proposal and invocation transcript are discarded and all diagrams, documentation, tabs, and files remain unchanged
+- **THEN** the proposal loses application authority and the invocation is saved for object-scoped recovery and all diagrams, documentation, tabs, and files remain unchanged
 
 #### Scenario: User rejects a proposal
 - **WHEN** the user rejects the displayed candidate by continuing the interview or closes the proposal preview
@@ -151,8 +171,12 @@ The application SHALL show every valid structured proposal inline in the convers
 - **WHEN** the user explicitly approves a valid proposal whose source revision remains current
 - **THEN** the application begins coordinated application of exactly the previewed operations
 
+For magic invocations, automatic transition at the question limit or an earlier Draw now request SHALL be equivalent to an explicit suggestion request. Recovery SHALL require automatic recovery of the saved session for the exact invoked object and a fresh scope/revision snapshot; a deliberate Start fresh SHALL clear only that object’s session.
+
+
+
 ### Requirement: Coordinated application and recovery
-The application SHALL validate and stage all approved diagram, composition, connection, linkage, and Markdown operations before reporting success; SHALL apply live diagram mutations through supported `bpmn-js` services; SHALL use existing confined server operations for composition and file handling; SHALL preserve complete before-state for every affected diagram and Markdown document; and SHALL integrate resulting writes with automatic persistence. If any operation cannot be staged or applied, the application SHALL restore all affected content and SHALL NOT report partial success. Successful application SHALL provide coherent per-diagram undo where supported and one assistant-level revert action for the coordinated change.
+The application SHALL validate and stage all approved diagram, composition, connection, linkage, and Markdown operations before reporting success; SHALL apply live diagram mutations through supported `bpmn-js` services; SHALL use existing confined server operations for composition and file handling; SHALL preserve complete before-state for every affected diagram and Markdown document; and SHALL integrate resulting writes with automatic persistence. If any operation cannot be staged or applied, the application SHALL restore content affected by the failed dependency group, continue independent approved groups, and SHALL report exact applied/skipped results. Successful application SHALL provide coherent per-diagram undo where supported and one assistant-level revert action for the coordinated change.
 
 #### Scenario: Cross-diagram proposal succeeds
 - **WHEN** an approved plan replaces a parent task, creates and populates a child composition, and updates related Markdown successfully
@@ -160,11 +184,15 @@ The application SHALL validate and stage all approved diagram, composition, conn
 
 #### Scenario: Operation fails during staging
 - **WHEN** any approved operation fails before the coordinated change commits
-- **THEN** the application restores every affected diagram and Markdown document to its captured before-state and reports the failing operation
+- **THEN** the application restores the failing group’s affected content to its captured before-state, continues independent groups, and preserves all draft documentation and reports the failing operation
 
 #### Scenario: User reverts an applied proposal
 - **WHEN** the user invokes assistant-level revert for the most recently applied coordinated proposal and no conflicting later revision prevents it
 - **THEN** the application restores the captured before-state across all affected diagrams and documentation
+
+For magic proposals, independent valid groups SHALL survive object-level validation or application failures. Global correlation, source revision, authentication, size/envelope security, and manifest guards SHALL still block the request when invalid. Node scope SHALL remain confined to its invoked object and owned composition; group isolation SHALL NOT broaden it.
+
+
 
 ### Requirement: Provider credential and request security
 Provider credentials SHALL remain in the Rust host environment or an approved OS credential store and SHALL NOT be embedded in browser assets, `.ss` web files, diagrams, Markdown, request previews, logs, or project metadata responses. The assistant endpoint SHALL enforce outbound-provider allowlisting, HTTPS, timeouts, cancellation, concurrency, request/response limits, and redacted errors. Before transmission, the dialog SHALL identify the selected provider and the categories of project context that will be sent.
@@ -226,19 +254,37 @@ Approved CMMN proposals SHALL use supported `cmmn-js` modeling services and the 
 - **THEN** the CMMN XML and Markdown save through their existing paths and the complete change can be reverted
 
 ### Requirement: Deep interview with early visualization
-The design workflow SHALL interview the developer until actors, goals, boundaries, important data, states, integrations, trust, happy paths, and failure behavior are coherent. During the interview phase it SHALL discuss and describe candidate diagram updates without emitting an approvable mutation plan. It SHALL translate the settled current-invocation context into structured suggested updates only after the user explicitly requests that transition.
+Magic-button workflows SHALL ask at most four individual clarification questions per invocation, one at a time, and SHALL transition automatically to structured suggested updates after the fourth answer or earlier when context is sufficient. The initial user request SHALL NOT count as a clarification question. Retries, repairs, resume, and continuing from a preview SHALL NOT reset the question count. The assistant SHALL record remaining gaps as visible assumptions and unresolved items instead of requiring further interview answers. External design-skill interviews retain their existing iterative contract.
+
+#### Scenario: Four answers reach a drawing
+- **WHEN** the user answers the fourth clarification question
+- **THEN** generation starts automatically without another question or a separate Suggest changes click
+
+#### Scenario: Enough context is available
+- **WHEN** the initial request or fewer than four answers supplies sufficient context
+- **THEN** the assistant generates suggested updates immediately
+
+#### Scenario: Bundled questions would exceed the budget
+- **WHEN** a provider returns multiple questions or asks a fifth question
+- **THEN** the service enforces one question at a time and the remaining total budget before displaying the response
+
+#### Scenario: User continues at the limit
+- **WHEN** the user requests a refinement after all four questions have been used
+- **THEN** the assistant accepts supplied details and regenerates suggestions without asking further clarification questions
 
 #### Scenario: A design slice becomes clear
-- **WHEN** the developer has answered enough questions to settle one part of the model but has not requested suggested updates
-- **THEN** the AI describes the intended model or asks the next focused question without creating a structured proposal
+- **WHEN** enough details settle a useful model slice
+- **THEN** magic generates suggestions immediately; external design interviews retain their iterative behavior
 
 #### Scenario: User requests visualization
-- **WHEN** the developer instructs the assistant to suggest updates from the current invocation context
-- **THEN** the AI produces a small typed proposal for preview and approval
+- **WHEN** the developer requests drawing or suggestions
+- **THEN** a typed proposal is generated without further questions
 
 #### Scenario: A material decision is unresolved
-- **WHEN** the answer would change diagram structure or an implementation contract
-- **THEN** the AI asks a focused follow-up rather than inventing a default
+- **WHEN** the answer could change structure or a contract
+- **THEN** magic asks within its remaining budget or records a visible assumption and unresolved item without declaring build-readiness
+
+
 
 ### Requirement: Vibe diagram iteration
 Agent proposals SHALL appear in the live browser without copied identifiers. The developer SHALL be able to approve, reject, manually adjust, and continue the same interview from the current durable diagram revision.
@@ -317,6 +363,10 @@ Conversational design SHALL evaluate each in-scope process for actors, triggers,
 - **WHEN** an answer constrains a specific transition rather than the whole process
 - **THEN** the resulting annotation is attached to that edge instead of being duplicated in diagram-level prose
 
+For magic-button sessions, these behaviors SHALL follow the bounded interview contract: automatic suggestion transition or Draw now replaces the explicit-only transition; closing preserves recovery state. Domain clarification questions count toward the same four-question maximum. Remaining gaps SHALL be recorded as assumptions/unresolved items without declaring the affected contract build-ready. Starting fresh clears only the selected object; reopening its magic action automatically resumes its saved context.
+
+
+
 ### Requirement: Complete structured diagram change sets
 The shared design protocol SHALL translate open-ended discussion into a versioned structured diagram change set whose operations can create, update, replace, move, connect, disconnect, or remove supported BPMN and CMMN elements and can replace diagram-, node-, or edge-owned Markdown. Every operation SHALL carry stable target or temporary identities, required semantic properties, expected document revisions, and enough information for deterministic preview, validation, application, and reversal; it SHALL contain no executable code or unrestricted file path.
 
@@ -340,19 +390,34 @@ The diagram tool SHALL expose a versioned registry of supported operations by di
 - **THEN** the compatibility gate fails and that operation is not available to design output
 
 ### Requirement: In-editor conversational diagram interview
-The diagram tool SHALL provide a chat-based design interview that lets a user discuss the invocation-scoped diagram, primary element, and relevant documentation over multiple turns. Each open invocation SHALL retain its conversation decisions and revision-bound diagram context, SHALL distinguish questions and explanations from proposed mutations, and SHALL create no structured change set until the user explicitly requests suggested updates. Closing the dialog or invoking any magic action later SHALL discard the prior invocation state and start a new interview from current persisted scope.
+The diagram tool SHALL retain the current invocation decisions and documentation durably while distinguishing conversational input from proposed mutations. It SHALL produce a structured change set automatically under the bounded interview contract or upon Draw now. Closing SHALL save the invocation without applying changes. A subsequent magic action SHALL offer automatic same-object resume of a compatible saved session or a fresh invocation; resume SHALL validate project, scope, protocol, and current source revisions.
+
+#### Scenario: Close and reopen
+- **WHEN** the user closes an unfinished interview and later invokes magic for the same scope
+- **THEN** the saved work is offered for automatic same-object resume and a new invocation remains available
+
+#### Scenario: Failure retains design work
+- **WHEN** generation or application fails
+- **THEN** accepted answers, decisions, documentation drafts, and safe diagnostics remain recoverable
+
 
 #### Scenario: User refines a diagram conversationally
-- **WHEN** the user discusses a process over several turns and answers follow-up questions within one open invocation
-- **THEN** the interview retains the established decisions, asks only for unresolved material details, and waits for an explicit request before producing a structured change set
+- **WHEN** the user supplies answers and refinements
+- **THEN** the same object retains decisions and proceeds to suggestions within the total four-question budget
 
 #### Scenario: User asks for an explanation only
-- **WHEN** the user's message asks what an existing node or flow means without requesting suggested updates
-- **THEN** the assistant answers from the invocation's diagram and Markdown context and does not create a mutation proposal
+- **WHEN** the user explicitly requests explanation without changes
+- **THEN** the assistant answers without generating a mutation proposal
 
 #### Scenario: User reopens the same magic action
-- **WHEN** the user closes an interview and later invokes the same node or diagram magic action again
-- **THEN** the new interview contains no prior transcript, draft answer, or proposal and is seeded only from the latest persisted scope
+- **WHEN** the user reopens magic on the same selected object
+- **THEN** that object’s saved context resumes automatically against fresh revisions
+
+#### Scenario: User selects another object
+- **WHEN** magic is invoked on a different object
+- **THEN** no prior object’s interview context is reused
+
+
 
 ### Requirement: Conversational bulk naming and detailed annotation
 The conversational design workflow SHALL support bulk updates that assign concise operation-style Labels or Names to selected or in-scope nodes while moving behavioral detail into each node's Markdown. It SHALL also support describing one named function or activity and replacing or extending the Markdown owned by that exact node without requiring unrelated diagram mutations.
@@ -386,6 +451,10 @@ When designing a BPMN process that crosses service or system boundaries, the int
 #### Scenario: Endpoint details are confirmed
 - **WHEN** the user confirms that an activity calls `PUT /objects/{key}` on an S3-compatible service
 - **THEN** the proposal keeps a concise operation-style activity Label, records the endpoint and behavioral details in owned Markdown, and represents the cross-system interaction with a message flow
+
+For magic-button sessions, these behaviors SHALL follow the bounded interview contract: automatic suggestion transition or Draw now replaces the explicit-only transition; closing preserves recovery state. Domain clarification questions count toward the same four-question maximum. Remaining gaps SHALL be recorded as assumptions/unresolved items without declaring the affected contract build-ready. Starting fresh clears only the selected object; reopening its magic action automatically resumes its saved context.
+
+
 
 ### Requirement: Discrete diagrams with progressive composition
 The interview SHALL organize BPMN diagrams around discrete cohesive functionality and SHALL use named compositions to reveal additional levels of detail as a user traverses call activities or reusable subprocesses. It SHALL recommend extraction when a flow contains a separately meaningful capability, crosses abstraction levels, or becomes difficult to review, while preserving the parent diagram's end-to-end intent and explicit linkage to the child composition.
@@ -424,6 +493,10 @@ Every modeled message edge SHALL have a short Name or Label reflecting the funct
 - **WHEN** a proposed message edge lacks material producer, consumer, payload, transport, delivery, or failure information
 - **THEN** the interview asks focused questions or records explicitly approved unresolved items before declaring the edge build-ready
 
+For magic-button sessions, these behaviors SHALL follow the bounded interview contract: automatic suggestion transition or Draw now replaces the explicit-only transition; closing preserves recovery state. Domain clarification questions count toward the same four-question maximum. Remaining gaps SHALL be recorded as assumptions/unresolved items without declaring the affected contract build-ready. Starting fresh clears only the selected object; reopening its magic action automatically resumes its saved context.
+
+
+
 ### Requirement: Event-owned contract documentation
 Events SHALL use concise Labels that communicate their business meaning, while event-owned Markdown SHALL contain the complete applicable trigger, emitted or consumed data, correlation, timing, delivery, idempotency, ordering, security, and error-handling contract. Contract data specific to an event or edge SHALL NOT be duplicated into unrelated activity Labels or diagram-level prose.
 
@@ -434,3 +507,135 @@ Events SHALL use concise Labels that communicate their business meaning, while e
 #### Scenario: Contract belongs to a sequence or message edge
 - **WHEN** a validation condition or transfer contract governs one transition
 - **THEN** the assistant attaches that detail to the edge Markdown and keeps adjacent activity and event Labels concise
+
+### Requirement: Modeler-derived BPMN proposal coverage
+The assistant capability contract SHALL admit every standard BPMN 2.0 diagram entity that the active bundled BPMN modeler can create, replace, attach, connect, update, move, remove, serialize, undo, and restore through supported modeler services. The application SHALL NOT reject a standard BPMN entity solely because Software Schematic does not contain that entity type in a hand-maintained allowlist. The contract SHALL represent required parent, attachment, event-definition, endpoint, and standard semantic properties as typed data and SHALL continue to reject raw XML, executable code, arbitrary filesystem paths, and unregistered vendor extension payloads.
+
+#### Scenario: Assistant proposes a receive task
+- **WHEN** a structured proposal creates or replaces an element with the standard BPMN type `bpmn:ReceiveTask`
+- **THEN** the proposal is validated and executed using the active modeler's advertised receive-task capability rather than rejected as an unsupported product-specific type
+
+#### Scenario: Assistant proposes a specialized event
+- **WHEN** a proposal creates a standard BPMN event whose valid construction requires an attachment or event definition
+- **THEN** the capability contract accepts the event type, requires its typed structural data, and applies it through supported modeler services
+
+#### Scenario: Standard BPMN support grows with the bundled modeler
+- **WHEN** an upgraded bundled modeler advertises another standard BPMN diagram entity with complete create, preview, apply, undo, and restore support
+- **THEN** that entity becomes available to assistant proposals without adding its type to a separate browser or server allowlist
+
+#### Scenario: Provider supplies an unsafe extension payload
+- **WHEN** a proposal includes raw XML, executable content, an arbitrary extension element, or a property outside the advertised standard or registered extension capability
+- **THEN** validation rejects that payload without narrowing support for standard BPMN entities
+
+### Requirement: Unified assistant capability manifest
+The diagram tool SHALL expose one versioned capability manifest that defines operation shapes, standard BPMN entity and connection capabilities, typed property constraints, structural prerequisites, diagram applicability, and preview, apply, undo, and coordinated rollback support. Provider schemas and guidance, server validation, browser preflight, preview descriptions, modeler execution, and conformance tests SHALL derive from or verify against that manifest. A proposal SHALL NOT pass one validation tier and then fail another because those tiers advertise different entity or operation coverage.
+
+#### Scenario: Provider receives structured-generation constraints
+- **WHEN** the service requests a structured proposal
+- **THEN** the provider receives a schema and concise capability guidance generated from the same manifest used to validate and execute the returned plan
+
+#### Scenario: Runtime tiers disagree
+- **WHEN** startup or conformance testing detects different manifest versions, operation shapes, entity capabilities, or property constraints between server and browser
+- **THEN** structured assistance is disabled with an actionable compatibility error before project context is sent or a proposal is generated
+
+#### Scenario: Advertised entity lacks lifecycle support
+- **WHEN** an entity capability cannot be previewed, applied, undone, or restored through supported services
+- **THEN** the compatibility gate fails instead of advertising a partially implemented assistant capability
+
+### Requirement: Structured proposal preflight diagnostics
+The application SHALL simulate each correlated proposal against its revision-bound snapshot before preview and SHALL return all detectable proposal-contract errors in one structured diagnostic set. Each diagnostic SHALL include a stable code, human-readable message, affected operation or element when known, severity, whether it is repairable, and machine-readable expected correction when available. The preflight SHALL distinguish an operation that cannot produce valid executable modeler input from a design-quality finding about otherwise valid BPMN.
+
+#### Scenario: Proposal has several repairable defects
+- **WHEN** a proposal creates an undocumented activity, creates a message flow without edge-owned Markdown, and references one missing endpoint
+- **THEN** preflight returns all three diagnostics together without changing any diagram or document
+
+#### Scenario: Proposal uses valid partial BPMN
+- **WHEN** a valid standard BPMN model intentionally uses an implicit start, omits an end event, or represents an incomplete design slice
+- **THEN** preflight does not reject it merely for lacking explicit start or end events
+
+#### Scenario: Requested complete process is disconnected
+- **WHEN** the user requests a complete connected process and the simulated result contains newly added unreachable activities or no path satisfying the requested trigger and outcome
+- **THEN** preflight reports repairable design-completeness diagnostics for the missing connections or requested boundary events
+
+#### Scenario: Proposal cannot be safely executed
+- **WHEN** an operation has an unresolved reference, invalid required relationship, duplicate identity, stale revision, locked target, or property value incompatible with the capability manifest
+- **THEN** preflight classifies the proposal as invalid and prevents preview approval or application
+
+### Requirement: Bounded automatic proposal repair
+When a provider returns a correlated proposal with repairable non-security diagnostics, the service SHALL make one automatic repair attempt using the original request, current snapshot, rejected candidate, current capability manifest, and complete diagnostic set. The repair provider SHALL return a complete replacement proposal rather than a patch, and the application SHALL run the replacement through the same schema, preflight, revision, scope, and security validation before exposing it. Automatic repair SHALL NOT mutate project content or weaken validation rules.
+
+#### Scenario: Automatic repair supplies a missing contract
+- **WHEN** the first candidate creates a message flow but omits its required edge-owned Markdown
+- **THEN** the service requests one repaired replacement and returns it for preview only if the replacement includes a valid contract and passes complete validation
+
+#### Scenario: Automatic repair replaces an invalid operation
+- **WHEN** the candidate uses an operation shape or structural relationship that is inconsistent with the capability manifest but can be represented safely
+- **THEN** the repair request identifies the mismatch and requires a full manifest-conforming replacement proposal
+
+#### Scenario: Candidate contains a security violation
+- **WHEN** the candidate contains executable code, raw XML, path escape, credential material, or another non-repairable security violation
+- **THEN** the service rejects it without returning the unsafe payload to a repair prompt or making it approvable
+
+### Requirement: User-triggered suggestion repair
+If automatic repair does not produce a valid proposal, the open assistant invocation SHALL retain an opaque, size-bounded repair record and SHALL show an inline actionable error card containing the summarized diagnostics, a **Fix suggestion** action, and a **Continue interview** action. Activating **Fix suggestion** SHALL request a complete replacement from the current durable snapshot and retained invocation context, then validate it normally. For external non-magic invocations, closing SHALL discard the transient repair record. Magic invocations SHALL instead preserve object-scoped recovery and offer Retry drawing, Refine changes, Export notes, and Close under the bounded magic contract. No rejected candidate SHALL be approvable or mutate project content.
+
+#### Scenario: Automatic repair remains invalid
+- **WHEN** the bounded automatic repair attempt fails validation
+- **THEN** the dialog shows the combined actionable diagnostics and exposes **Fix suggestion** without losing the current interview
+
+#### Scenario: User fixes the suggestion
+- **WHEN** the user activates **Fix suggestion** while the source revision remains current
+- **THEN** the service uses the retained repair context to generate a full replacement and shows the normal proposal preview only after that replacement passes validation
+
+#### Scenario: Diagram changes before user-triggered repair
+- **WHEN** an affected diagram or document changes after the rejected candidate was generated
+- **THEN** the service discards the stale candidate state, refreshes the scoped snapshot, and regenerates against the current revision instead of repairing stale operations
+
+#### Scenario: User continues the interview instead
+- **WHEN** the user activates **Continue interview** from a repair error card
+- **THEN** the rejected candidate becomes unavailable for approval, the diagnostic summary remains current-invocation context, and the composer returns to interview mode
+
+### Requirement: Recoverable magic generation and application
+All magic workflow failures SHALL leave the editor usable and preserve saved design work. Repairable schema, task-type, reference, and documentation defects SHALL receive at most one automatic full-proposal repair per generation attempt under bounded timeouts. Missing start/end events SHALL be warnings for valid partial BPMN models and repairable completeness diagnostics only when the request requires a complete flow. Failed repair SHALL offer retry from saved context, export, and close; it SHALL NOT require restarting the interview. Unsafe or out-of-scope proposals SHALL remain rejected. No invalid object or operation SHALL become approvable; independent valid groups SHALL remain available for creation. Application failure SHALL restore only the failed dependency group, preserve recovery state, and continue applying independent valid groups.
+
+#### Scenario: Invalid task type
+- **WHEN** a provider proposes an unsupported or malformed task type
+- **THEN** the system repairs within its budget or presents a recoverable diagnostic without crashing
+
+#### Scenario: Missing start event
+- **WHEN** a valid partial process lacks an explicit start event
+- **THEN** the system can preview it with a completeness warning
+
+#### Scenario: Complete process lacks a trigger
+- **WHEN** the user requests a complete process and its proposed trigger is missing
+- **THEN** the system attempts bounded repair and otherwise preserves the work with a recoverable diagnostic
+
+#### Scenario: Provider or browser failure
+- **WHEN** a timeout, malformed response, cancellation, browser validation error, or failed application occurs
+- **THEN** busy state terminates, recovery actions remain usable, and the exact applied and skipped groups are reported
+
+### Requirement: Independent valid diagram objects survive invalid siblings
+The assistant SHALL partition proposed mutations into dependency groups, validate each group, and isolate invalid objects with only their dependent operations. Independent valid groups SHALL appear in Suggested updates and SHALL be created upon approval even when another group is invalid. Connections to omitted objects SHALL be skipped rather than leave dangling references. Documentation for skipped objects SHALL remain in saved draft notes. Apply-time failures SHALL roll back only their dependency group and continue with independent groups. The UI SHALL report applied, skipped, and failed objects precisely and allow retry of skipped groups without recreating successful ones. Global authentication, stale-revision, or unsafe-envelope errors SHALL remain recoverable blocking errors; the system SHALL NOT bypass these protections or pretend an unavailable provider produced a diagram.
+
+#### Scenario: One invalid object among valid objects
+- **WHEN** one proposed task is invalid while other proposed objects are independently valid
+- **THEN** the valid objects remain approvable and are drawn, while the invalid task and connections requiring it are skipped with saved documentation
+
+#### Scenario: One object fails during creation
+- **WHEN** an approved object's dependency group fails during staging or application
+- **THEN** only that group is restored, independent approved groups continue, and the UI reports exactly what was drawn and skipped
+
+#### Scenario: Retry a skipped object
+- **WHEN** the user retries a skipped group after independent groups succeeded
+- **THEN** generation uses current revisions and saved object context without duplicating successful objects
+
+### Requirement: Valid component generation before drawing
+The assistant SHALL generate components using the advertised modeler capabilities and typed construction requirements, including required properties, hosts, containment, references, and documentation. It SHALL preflight candidates and repair detectable component defects before presenting them as drawable. An invalid component SHALL never be inserted into the diagram. Group isolation SHALL be a recovery fallback after bounded repair fails, not the ordinary generation strategy; valid independent components SHALL still be drawn after approval.
+
+#### Scenario: Component requires a specialized construction
+- **WHEN** generation selects a supported task or event with required structural properties
+- **THEN** the assistant supplies its required typed construction and validates it before approval or insertion
+
+#### Scenario: Provider generates an invalid component
+- **WHEN** preflight finds an invalid component
+- **THEN** bounded repair attempts to produce a valid replacement, and an unresolved invalid component is omitted while valid independent components remain drawable

@@ -165,7 +165,7 @@ fn build_work_items(envelope: &crate::schematic_graph::PlanScopeEnvelope) -> Vec
                 .relations
                 .iter()
                 .find(|relation| {
-                    relation.source == entity.id && relation.relation_type == "COMPOSES_TO"
+                    relation.source == entity.id && relation.relation_type == "REFERENCES"
                 })
                 .map(|relation| relation.target.clone())
             {
@@ -175,7 +175,7 @@ fn build_work_items(envelope: &crate::schematic_graph::PlanScopeEnvelope) -> Vec
                         .relations
                         .iter()
                         .filter(|relation| {
-                            relation.relation_type == "CONTAINS"
+                            crate::schematic_graph::is_downward_relation(&relation.relation_type)
                                 && descendants.contains(&relation.source)
                                 && !descendants.contains(&relation.target)
                         })
@@ -1354,7 +1354,7 @@ impl ProjectRuntime {
     }
 
     pub async fn submit_proposal(&self, proposal: ProposalRecord) -> Result<ProposalRecord> {
-        if proposal.operation_registry_version != "2.0" {
+        if proposal.operation_registry_version != crate::assistant::SCHEMA_VERSION {
             return Err(Error::Message(
                 "unsupported diagram operation registry version".into(),
             ));
@@ -2633,7 +2633,7 @@ mod tests {
             interview_id: "interview".into(),
             project_id: "runtime-project".into(),
             origin: "codex".into(),
-            operation_registry_version: "2.0".into(),
+            operation_registry_version: crate::assistant::SCHEMA_VERSION.into(),
             source_revisions: BTreeMap::from([("main.cmmn".into(), "sha256:one".into())]),
             diagram_path: "main.cmmn".into(),
             summary: "Add work".into(),
@@ -2846,6 +2846,105 @@ mod tests {
             50
         );
         assert!(store.builds.contains_key("plan-open"));
+    }
+
+    #[tokio::test]
+    async fn nested_marketd_plan_matches_play_and_provides_build_context() {
+        let directory = crate::schematic_graph::hierarchical_fixture();
+        let runtime =
+            ProjectRuntime::load(directory.path(), LoadOptions::deterministic_test()).unwrap();
+        let summary = runtime.graph.summary().await;
+        let candidates = runtime
+            .graph
+            .resolve_plan_intent(
+                "plan the implementation of the marketd service in the cybling.storage package",
+                8,
+            )
+            .await
+            .unwrap();
+        assert_eq!(candidates[0].entity.source_id.as_deref(), Some("Marketd"));
+        assert!(candidates[0].score > candidates[1].score + 100);
+        let request = CreateBuildPlanRequest {
+            protocol_version: BUILD_PLAN_PROTOCOL_VERSION.into(),
+            project_id: summary.project_id.clone(),
+            diagram_path: "cybling/storage/main.cmmn".into(),
+            selected_entity_ref: Some("Marketd".into()),
+            expected_source_manifest_revision: summary.source_manifest_revision.clone(),
+            expected_graph_revision: summary.revision.clone(),
+            semantic_bump: None,
+            expected_prior_version: None,
+        };
+        let play = runtime.create_build_plan(request.clone()).await.unwrap();
+        let conversational = runtime
+            .create_build_plan_for_scope(request, candidates[0].entity.id.clone())
+            .await
+            .unwrap();
+        assert_eq!(play.manifest.plan_id, conversational.manifest.plan_id);
+        assert!(
+            play.manifest
+                .work_items
+                .iter()
+                .any(|item| item.entity_ref.ends_with("#IndexWork"))
+        );
+        assert!(
+            !play
+                .manifest
+                .work_items
+                .iter()
+                .any(|item| item.entity_ref.ends_with("#OtherMarketd")
+                    || item.entity_ref.ends_with("#Locked"))
+        );
+        runtime
+            .claim_next_build_item(&play.manifest.plan_id, play.progress.progress_revision)
+            .await
+            .unwrap();
+        let context = runtime
+            .build_item_context(&play.manifest.plan_id)
+            .await
+            .unwrap();
+        assert!(!context.entities.is_empty());
+        let scope_before = runtime
+            .graph
+            .plan_scope(&play.manifest.scope_ref)
+            .await
+            .unwrap();
+        crate::schematic_graph::backfill_name_embeddings(
+            directory.path(),
+            LoadOptions::deterministic_test(),
+        )
+        .await
+        .unwrap();
+        let reloaded = crate::schematic_graph::load_schematic_graph(
+            directory.path(),
+            LoadOptions::deterministic_test(),
+        )
+        .unwrap();
+        assert_eq!(
+            scope_before.scope_contract_revision,
+            reloaded
+                .plan_scope(&play.manifest.scope_ref)
+                .unwrap()
+                .scope_contract_revision
+        );
+        let source = directory
+            .path()
+            .join("schematics/cybling/storage/Index/main.bpmn");
+        let xml = fs::read_to_string(&source)
+            .unwrap()
+            .replace("Index stored market data", "Store quotes");
+        fs::write(&source, xml).unwrap();
+        let changed = crate::schematic_graph::load_schematic_graph(
+            directory.path(),
+            LoadOptions::deterministic_test(),
+        )
+        .unwrap();
+        assert_ne!(
+            scope_before.scope_contract_revision,
+            changed
+                .plan_scope(&play.manifest.scope_ref)
+                .unwrap()
+                .scope_contract_revision
+        );
     }
 
     #[tokio::test]

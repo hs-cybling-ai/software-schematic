@@ -7,18 +7,19 @@ use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
     env,
-    io::Write,
+    io::{Read, Write},
     path::PathBuf,
     process::{Command, Stdio},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
-pub const SCHEMA_VERSION: &str = "2.0";
+pub const SCHEMA_VERSION: &str = "3.0";
 pub const MAX_OPERATIONS: usize = 64;
 pub const MAX_RESPONSE_BYTES: usize = 512 * 1024;
 pub const MAX_TURNS: usize = 40;
 pub const MAX_TURN_BYTES: usize = 16 * 1024;
 pub const MAX_TRANSCRIPT_BYTES: usize = 128 * 1024;
+const PROVIDER_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(30);
 pub const OPERATION_TYPES: &[&str] = &[
     "replace_node_type",
     "update_node_label",
@@ -32,6 +33,9 @@ pub const OPERATION_TYPES: &[&str] = &[
     "connect_sequence_flow",
     "add_participant",
     "connect_message_flow",
+    "add_bpmn_element",
+    "connect_bpmn",
+    "update_bpmn_properties",
     "add_plan_item",
     "connect_cmmn",
     "replace_diagram_markdown",
@@ -41,6 +45,41 @@ pub const OPERATION_TYPES: &[&str] = &[
     "disconnect_flow",
     "replace_edge_markdown",
 ];
+
+const CAPABILITY_MANIFEST: &str =
+    include_str!("../../software-schematic-web/src/assistant-capabilities.json");
+
+pub fn capability_manifest() -> Value {
+    serde_json::from_str(CAPABILITY_MANIFEST)
+        .expect("generated assistant capability manifest must be valid JSON")
+}
+
+fn bpmn_shape_types() -> HashSet<String> {
+    capability_manifest()["bpmn"]["shapes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry["type"].as_str().map(str::to_owned))
+        .collect()
+}
+
+fn bpmn_connection_types() -> HashSet<String> {
+    capability_manifest()["bpmn"]["connections"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry["type"].as_str().map(str::to_owned))
+        .collect()
+}
+
+fn bpmn_event_definition_types() -> HashSet<String> {
+    capability_manifest()["bpmn"]["eventDefinitions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.as_str().map(str::to_owned))
+        .collect()
+}
 
 pub fn operation_registry() -> Value {
     let plan_schema = operation_plan_schema();
@@ -62,6 +101,9 @@ pub fn operation_registry() -> Value {
                 | "connect_sequence_flow"
                 | "add_participant"
                 | "connect_message_flow"
+                | "add_bpmn_element"
+                | "connect_bpmn"
+                | "update_bpmn_properties"
         ) {
             json!(["bpmn"])
         } else {
@@ -112,7 +154,13 @@ pub fn operation_registry() -> Value {
             }),
         );
     }
-    json!({ "version": SCHEMA_VERSION, "operations": operations })
+    let manifest = capability_manifest();
+    json!({
+        "version": SCHEMA_VERSION,
+        "digest": manifest["digest"],
+        "operations": operations,
+        "bpmn": manifest["bpmn"]
+    })
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq, Serialize)]
@@ -171,6 +219,42 @@ pub struct AssistantResult {
     pub usage: Value,
 }
 
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProposalDiagnostic {
+    pub code: String,
+    pub severity: String,
+    pub message: String,
+    pub repairable: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub operation_index: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub element_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expected: Option<Value>,
+}
+
+impl ProposalDiagnostic {
+    fn error(
+        code: impl Into<String>,
+        message: impl Into<String>,
+        operation_index: Option<usize>,
+        element_id: Option<String>,
+        repairable: bool,
+        expected: Option<Value>,
+    ) -> Self {
+        Self {
+            code: code.into(),
+            severity: "error".into(),
+            message: message.into(),
+            repairable,
+            operation_index,
+            element_id,
+            expected,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AssistantConversationResult {
@@ -178,6 +262,15 @@ pub struct AssistantConversationResult {
     pub provider: String,
     pub model: String,
     pub usage: Value,
+}
+
+#[derive(Debug, Clone)]
+pub enum AssistantGenerationOutcome {
+    Valid(AssistantResult),
+    Invalid {
+        candidate: AssistantResult,
+        diagnostics: Vec<ProposalDiagnostic>,
+    },
 }
 
 #[allow(async_fn_in_trait)]
@@ -228,8 +321,24 @@ impl AssistantProvider for FakeProvider {
             .or_else(|| request.snapshot.pointer("/primaryNodeId"))
             .and_then(Value::as_str)
             .unwrap_or("the active diagram");
+        let reply = if request.snapshot.get("magicInterview").is_some() {
+            let count = request.snapshot["magicInterview"]["questionCount"]
+                .as_u64()
+                .unwrap_or(0);
+            if message.contains("[bundled]") {
+                json!({"ready":false,"question":"Who starts it? What happens next?","summary":""})
+                    .to_string()
+            } else if message.contains("[questions]") && count < 4 {
+                json!({"ready":false,"question":"What is the next required outcome?","summary":""})
+                    .to_string()
+            } else {
+                json!({"ready":true,"question":null,"summary":format!("Design captured for {target}.")}).to_string()
+            }
+        } else {
+            format!("Let's refine {target}. I understand: {}", message.trim())
+        };
         Ok(AssistantConversationResult {
-            reply: format!("Let's refine {target}. I understand: {}", message.trim()),
+            reply,
             provider: "fake".into(),
             model: self.model.clone(),
             usage: json!({"inputTokens": 0, "outputTokens": 0}),
@@ -260,7 +369,43 @@ impl AssistantProvider for FakeProvider {
             .pointer("/diagramPath")
             .and_then(Value::as_str)
             .unwrap_or("main.bpmn");
-        let operations = if let Some(node_id) =
+        let repairing = request.prompt.starts_with("Repair the rejected suggestion");
+        let force_repairable = request.prompt.contains("[repairable]")
+            || request.prompt.contains("[repair-always-fails]");
+        let repair_must_fail = request.prompt.contains("[repair-always-fails]");
+        let operations = if request.snapshot["magicGeneration"] == true
+            && primary.is_none()
+            && !force_repairable
+        {
+            let id = format!(
+                "MagicTask_{}",
+                request
+                    .request_id
+                    .chars()
+                    .filter(|c| c.is_ascii_alphanumeric())
+                    .take(32)
+                    .collect::<String>()
+            );
+            if request.snapshot["diagramKind"] == "cmmn" {
+                vec![
+                    json!({"type":"add_plan_item","diagramPath":diagram,"nodeId":id,"cmmnType":"cmmn:HumanTask","name":null,"label":"Review design","x":280,"y":200}),
+                    json!({"type":"replace_node_markdown","diagramPath":diagram,"nodeId":id,"markdown":"# Review design\n\nConfirm the requested outcome and record the design decisions."}),
+                ]
+            } else {
+                vec![
+                    json!({"type":"add_flow_node","diagramPath":diagram,"nodeId":id,"bpmnType":"bpmn:Task","name":null,"label":"Review design","x":280,"y":200}),
+                    json!({"type":"replace_node_markdown","diagramPath":diagram,"nodeId":id,"markdown":"# Review design\n\nConfirm the requested outcome and record the design decisions."}),
+                ]
+            }
+        } else if force_repairable && (!repairing || repair_must_fail) {
+            vec![json!({
+                "type":"add_bpmn_element", "diagramPath":diagram,
+                "elementId":"Receive_Repairable", "bpmnType":"bpmn:ReceiveTask",
+                "parentId":null, "attachToId":null,
+                "properties":{"name":"Receive request","architecturalName":null,"implementationStatus":null,"cancelActivity":null,"triggeredByEvent":null,"isForCompensation":null},
+                "eventDefinitions":[], "x":240, "y":180, "isExpanded":null
+            })]
+        } else if let Some(node_id) =
             primary.filter(|_| request.prompt.to_ascii_lowercase().contains("subprocess"))
         {
             let child = "assistant.AssistantSubprocess";
@@ -329,6 +474,15 @@ pub struct LocalCliProvider {
 }
 
 fn conversation_prompt(request: &AssistantConversationRequest) -> Result<String> {
+    if let Some(magic) = request.snapshot.get("magicInterview") {
+        return Ok(format!(
+            "Use only the supplied Software Schematic context. Do not inspect files, run tools, or change anything. Return a JSON object with exactly ready (boolean), question (one string or null), and summary (concise string). Ask at most ONE independent clarification question, never a numbered list or bundled questions. Prefer ready=true as soon as a useful drawing can be proposed; missing details can be explicit assumptions. {} of four clarification questions have already been asked. At four, ready MUST be true and question MUST be null. If ready is true, question MUST be null. If the user asks only for an explanation, provide it in summary with question null and ready false. Current-invocation turns: {}\nScoped context: {}",
+            magic["questionCount"],
+            serde_json::to_string(&request.turns)
+                .map_err(|_| Error::Message("Cannot encode interview".into()))?,
+            request.snapshot
+        ));
+    }
     let turns = serde_json::to_string(&request.turns)
         .map_err(|_| Error::Message("assistant transcript could not be encoded".into()))?;
     Ok(format!(
@@ -341,15 +495,41 @@ fn proposal_prompt(request: &AssistantRequest) -> Result<String> {
     let turns = serde_json::to_string(&request.turns)
         .map_err(|_| Error::Message("assistant transcript could not be encoded".into()))?;
     Ok(format!(
-        "Return only a Software Schematic operation plan matching the supplied JSON schema. Do not inspect files, run tools, or mutate anything. Preserve requestId={} and sourceRevision={}. The current persisted snapshot is authoritative if earlier conversation differs. Preserve every existing ID, Type, Label, Name, Implementation Status, and Documentation unless an explicit operation changes it. For element scope, change only the primary element in the parent diagram; unrelated multi-element changes require diagram scope. A directly owned subprocess composition may be created or populated. Never emit a composition folder path: use a complete Name. BPMN Process Names use package.Process and BPMN members use package.Process#member. CMMN business-need members use package#member, while a CMMN ProcessTask link uses package.Process. A process rename must use rename_process. For diagramPath, use the path already present in context. Interpret system task as bpmn:ServiceTask. Emit each intended operation only once. Explicit request: {}\nCurrent-invocation turns: {}\nCurrent persisted context: {}",
+        "Return only a Software Schematic operation plan matching the supplied JSON schema. Do not inspect files, run tools, or mutate anything. Preserve requestId={} and sourceRevision={}. The current persisted snapshot is authoritative if earlier conversation differs. Preserve every existing ID, Type, Label, Name, Implementation Status, and Documentation unless an explicit operation changes it. For element scope, change only the primary element in the parent diagram; unrelated multi-element changes require diagram scope. A directly owned subprocess composition may be created or populated. Never emit a composition folder path: use a complete Name. BPMN Process Names use package.Process and BPMN members use package.Process#member. CMMN business-need members use package#member, while a CMMN ProcessTask link uses package.Process. A process rename must use rename_process. For diagramPath, use the path already present in context. Interpret system task as bpmn:ServiceTask. Use add_bpmn_element and connect_bpmn for standard BPMN entities not covered by a legacy convenience operation. Every created activity or event requires replace_node_markdown in the same plan; every created MessageFlow requires replace_edge_markdown. When updating an existing owned composition, include open_process with its complete Name before its operations and reuse its existing IDs. For a newly created full process, include valid trigger and outcome events where appropriate; partial refinements do not require artificial start/end events. Only generate valid components advertised by the manifest. Supply required event definitions, host/parent relationships, properties and documentation; pre-check every endpoint and do not invent BPMN types. Use visible assumptions for missing details instead of asking more questions. Emit each intended operation only once. Capability manifest: {}. Explicit request: {}\nCurrent-invocation turns: {}\nCurrent persisted context: {}",
         request.request_id,
         request.snapshot["sourceRevision"]
             .as_str()
             .unwrap_or_default(),
+        capability_guidance(),
         request.prompt,
         turns,
         request.snapshot
     ))
+}
+
+fn capability_guidance() -> String {
+    let manifest = capability_manifest();
+    let shapes = manifest["bpmn"]["shapes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry["type"].as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let connections = manifest["bpmn"]["connections"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry["type"].as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "version {} digest {}; standard BPMN shapes [{}]; standard BPMN connections [{}]",
+        manifest["version"].as_str().unwrap_or_default(),
+        manifest["digest"].as_str().unwrap_or_default(),
+        shapes,
+        connections
+    )
 }
 
 fn check_local_output(kind: &str, output: &std::process::Output, action: &str) -> Result<()> {
@@ -397,6 +577,81 @@ fn validate_conversation_reply(reply: &str) -> Result<()> {
     Ok(())
 }
 
+fn magic_interview_schema() -> Value {
+    json!({"type":"object","additionalProperties":false,"required":["ready","question","summary"],"properties":{"ready":{"type":"boolean"},"question":{"anyOf":[{"type":"string"},{"type":"null"}]},"summary":{"type":"string"}}})
+}
+
+// Drain pipes on separate threads so large output cannot deadlock the timeout/kill loop.
+fn run_local_bounded(
+    mut command: Command,
+    input: Option<String>,
+    limit: Duration,
+) -> Result<std::process::Output> {
+    command
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command.spawn().map_err(|_| {
+        Error::Message("Local assistant CLI is unavailable; run ./ssw auth status".into())
+    })?;
+    let stdout = child.stdout.take().unwrap();
+    let stderr = child.stderr.take().unwrap();
+    let read = |stream: Box<dyn Read + Send>| {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            stream
+                .take((MAX_RESPONSE_BYTES + 1) as u64)
+                .read_to_end(&mut bytes)
+                .map(|_| bytes)
+        })
+    };
+    let out = read(Box::new(stdout));
+    let err = read(Box::new(stderr));
+    let writer = input.map(|text| {
+        let mut stdin = child.stdin.take().unwrap();
+        std::thread::spawn(move || stdin.write_all(text.as_bytes()))
+    });
+    let started = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if started.elapsed() >= limit {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(Error::Message(
+                "Local assistant timed out; your saved design can be retried".into(),
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    if let Some(writer) = writer {
+        writer
+            .join()
+            .map_err(|_| Error::Message("Local assistant input failed".into()))??;
+    }
+    let stdout = out
+        .join()
+        .map_err(|_| Error::Message("Local assistant output failed".into()))??;
+    let stderr = err
+        .join()
+        .map_err(|_| Error::Message("Local assistant output failed".into()))??;
+    if stdout.len() > MAX_RESPONSE_BYTES || stderr.len() > MAX_RESPONSE_BYTES {
+        return Err(Error::Message(
+            "Local assistant output exceeds limit".into(),
+        ));
+    }
+    Ok(std::process::Output {
+        status,
+        stdout,
+        stderr,
+    })
+}
+
 impl LocalCliProvider {
     pub fn new(kind: &str, project: PathBuf) -> Self {
         Self {
@@ -410,64 +665,73 @@ impl LocalCliProvider {
         request: &AssistantConversationRequest,
     ) -> Result<AssistantConversationResult> {
         let prompt = conversation_prompt(request)?;
-        let output = if self.kind == "codex" {
-            let mut child = Command::new("codex")
-                .args([
-                    "exec",
-                    "--ephemeral",
-                    "--sandbox",
-                    "read-only",
-                    "--skip-git-repo-check",
-                    "--ignore-user-config",
-                    "--color",
-                    "never",
-                    "-c",
-                    "features.shell_tool=false",
-                    "-c",
-                    "features.web_search=false",
-                    "-",
-                ])
-                .current_dir(self.project.join(".ss"))
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .map_err(|_| {
-                    Error::Message("Codex CLI is unavailable; run ./ssw auth login".into())
-                })?;
-            child.stdin.take().unwrap().write_all(prompt.as_bytes())?;
-            child.wait_with_output()?
+        let mut command = Command::new(&self.kind);
+        let magic = request.snapshot.get("magicInterview").is_some();
+        let schema_path = self.project.join(".ss/magic-question.schema.json");
+        if self.kind == "codex" {
+            command.args([
+                "exec",
+                "--ephemeral",
+                "--sandbox",
+                "read-only",
+                "--skip-git-repo-check",
+                "--ignore-user-config",
+                "--color",
+                "never",
+            ]);
+            if magic {
+                std::fs::write(&schema_path, magic_interview_schema().to_string())?;
+                command.arg("--output-schema").arg(&schema_path);
+            }
+            command.args([
+                "-c",
+                "features.shell_tool=false",
+                "-c",
+                "features.web_search=false",
+                "-",
+            ]);
         } else {
-            Command::new("claude")
-                .args([
-                    "-p",
-                    "--output-format",
-                    "json",
-                    "--no-session-persistence",
-                    "--permission-mode",
-                    "plan",
-                    "--tools",
-                    "",
-                ])
-                .arg(prompt)
-                .current_dir(self.project.join(".ss"))
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .output()
-                .map_err(|_| {
-                    Error::Message(
-                        "Claude Code is unavailable; run ./ssw auth login --provider claude".into(),
-                    )
-                })?
-        };
+            command.args([
+                "-p",
+                "--output-format",
+                "json",
+                "--no-session-persistence",
+                "--permission-mode",
+                "plan",
+                "--tools",
+                "",
+            ]);
+            if magic {
+                command
+                    .arg("--json-schema")
+                    .arg(magic_interview_schema().to_string());
+            }
+            command.arg(&prompt);
+        }
+        command.current_dir(self.project.join(".ss"));
+        let output = run_local_bounded(
+            command,
+            if self.kind == "codex" {
+                Some(prompt)
+            } else {
+                None
+            },
+            PROVIDER_ATTEMPT_TIMEOUT,
+        )?;
         check_local_output(&self.kind, &output, "continue the interview")?;
         let reply = if self.kind == "claude" {
             let envelope: Value = serde_json::from_slice(&output.stdout)
                 .map_err(|_| Error::Message("Claude returned malformed JSON".into()))?;
-            envelope["result"]
-                .as_str()
-                .ok_or_else(|| Error::Message("Claude returned no conversational reply".into()))?
-                .to_owned()
+            if magic && envelope.get("structured_output").is_some() {
+                envelope["structured_output"].to_string()
+            } else {
+                envelope["result"]
+                    .as_str()
+                    .ok_or_else(|| {
+                        Error::Message("Claude returned no conversational reply".into())
+                    })?
+                    .to_owned()
+            }
         } else {
             String::from_utf8(output.stdout)
                 .map_err(|_| Error::Message("Codex returned non-text output".into()))?
@@ -484,9 +748,11 @@ impl LocalCliProvider {
     fn run(&self, request: &AssistantRequest) -> Result<AssistantResult> {
         let schema = operation_plan_schema();
         let prompt = proposal_prompt(request)?;
-        let output = if self.kind == "codex" {
+        let mut command = Command::new(&self.kind);
+        if self.kind == "codex" {
             let schema_path = self.project.join(".ss/operation-plan.schema.json");
-            let mut child = Command::new("codex")
+            std::fs::write(&schema_path, schema.to_string())?;
+            command
                 .args([
                     "exec",
                     "--ephemeral",
@@ -505,19 +771,9 @@ impl LocalCliProvider {
                     "-c",
                     "features.web_search=false",
                     "-",
-                ])
-                .current_dir(self.project.join(".ss"))
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .map_err(|_| {
-                    Error::Message("Codex CLI is unavailable; run ./ssw auth login".into())
-                })?;
-            child.stdin.take().unwrap().write_all(prompt.as_bytes())?;
-            child.wait_with_output()?
+                ]);
         } else {
-            Command::new("claude")
+            command
                 .args([
                     "-p",
                     "--output-format",
@@ -530,17 +786,18 @@ impl LocalCliProvider {
                     "--json-schema",
                 ])
                 .arg(schema.to_string())
-                .arg(prompt)
-                .current_dir(self.project.join(".ss"))
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .output()
-                .map_err(|_| {
-                    Error::Message(
-                        "Claude Code is unavailable; run ./ssw auth login --provider claude".into(),
-                    )
-                })?
-        };
+                .arg(&prompt);
+        }
+        command.current_dir(self.project.join(".ss"));
+        let output = run_local_bounded(
+            command,
+            if self.kind == "codex" {
+                Some(prompt)
+            } else {
+                None
+            },
+            PROVIDER_ATTEMPT_TIMEOUT,
+        )?;
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
             if stderr.contains("invalid_json_schema") {
@@ -607,11 +864,23 @@ impl AssistantProvider for LocalCliProvider {
         &self,
         request: &AssistantConversationRequest,
     ) -> Result<AssistantConversationResult> {
-        self.run_conversation(request)
+        let provider = Self::new(&self.kind, self.project.clone());
+        let request = request.clone();
+        tokio::task::spawn_blocking(move || provider.run_conversation(&request))
+            .await
+            .map_err(|_| {
+                Error::Message("Local assistant worker stopped; retry saved design".into())
+            })?
     }
 
     async fn propose(&self, request: &AssistantRequest) -> Result<AssistantResult> {
-        self.run(request)
+        let provider = Self::new(&self.kind, self.project.clone());
+        let request = request.clone();
+        tokio::task::spawn_blocking(move || provider.run(&request))
+            .await
+            .map_err(|_| {
+                Error::Message("Local assistant worker stopped; retry saved design".into())
+            })?
     }
 }
 
@@ -640,11 +909,18 @@ impl AssistantProvider for OpenAiProvider {
         &self,
         request: &AssistantConversationRequest,
     ) -> Result<AssistantConversationResult> {
-        let response = self.client.post(&self.endpoint).bearer_auth(&self.key).json(&json!({
-            "model": self.model,
-            "instructions": "Continue a Software Schematic design interview. Answer with concise prose or one focused follow-up question. Do not return operation plans, JSON mutations, code, shell commands, patches, or raw diagram XML, and do not claim to have changed the project.",
-            "input": [{"role":"user","content":[{"type":"input_text","text": conversation_prompt(request)?}]}]
-        })).send().await.map_err(|_| Error::Message("assistant provider request failed or timed out".into()))?;
+        let mut payload = json!({"model":self.model,"instructions":"Use only supplied context; do not run tools or return mutations. Follow the requested response format.","input":[{"role":"user","content":[{"type":"input_text","text":conversation_prompt(request)?}]}]});
+        if request.snapshot.get("magicInterview").is_some() {
+            payload["text"] = json!({"format":{"type":"json_schema","name":"magic_interview","strict":true,"schema":magic_interview_schema()}});
+        }
+        let response = self
+            .client
+            .post(&self.endpoint)
+            .bearer_auth(&self.key)
+            .json(&payload)
+            .send()
+            .await
+            .map_err(|_| Error::Message("assistant provider request failed or timed out".into()))?;
         if response.status() == reqwest::StatusCode::UNAUTHORIZED {
             return Err(Error::Message("assistant provider authentication failed; check OPENAI_API_KEY in the host environment".into()));
         }
@@ -736,7 +1012,125 @@ pub async fn generate(
     project: PathBuf,
     configured_provider: Option<String>,
 ) -> Result<AssistantResult> {
+    match generate_outcome(request, project, configured_provider).await? {
+        AssistantGenerationOutcome::Valid(result) => Ok(result),
+        AssistantGenerationOutcome::Invalid { diagnostics, .. } => Err(Error::Message(
+            diagnostics
+                .first()
+                .map(|diagnostic| diagnostic.message.clone())
+                .unwrap_or_else(|| "assistant proposal is invalid".into()),
+        )),
+    }
+}
+
+pub async fn generate_outcome(
+    request: &AssistantRequest,
+    project: PathBuf,
+    configured_provider: Option<String>,
+) -> Result<AssistantGenerationOutcome> {
+    generate_captured_outcome(request, project, configured_provider, |_| Ok(())).await
+}
+
+pub async fn generate_captured_outcome<F: FnMut(&AssistantPlan) -> Result<()>>(
+    request: &AssistantRequest,
+    project: PathBuf,
+    configured_provider: Option<String>,
+    mut capture: F,
+) -> Result<AssistantGenerationOutcome> {
     validate_request(request)?;
+    let mut result =
+        propose_once_bounded(request, project.clone(), configured_provider.clone()).await?;
+    capture(&result.proposal)?;
+    canonicalize_plan_paths(&mut result.proposal)?;
+    let diagnostics = preflight_plan(&result.proposal, request);
+    if diagnostics.is_empty() {
+        return Ok(AssistantGenerationOutcome::Valid(result));
+    }
+    if diagnostics.iter().all(|diagnostic| diagnostic.repairable) {
+        let repair_request = repair_request(request, &result.proposal, &diagnostics)?;
+        let mut repaired =
+            match propose_once_bounded(&repair_request, project, configured_provider).await {
+                Ok(repaired) => repaired,
+                Err(_) => {
+                    return Ok(AssistantGenerationOutcome::Invalid {
+                        candidate: result,
+                        diagnostics,
+                    });
+                }
+            };
+        capture(&repaired.proposal)?;
+        canonicalize_plan_paths(&mut repaired.proposal)?;
+        let repaired_diagnostics = preflight_plan(&repaired.proposal, request);
+        if repaired_diagnostics.is_empty() {
+            return Ok(AssistantGenerationOutcome::Valid(repaired));
+        }
+        return Ok(AssistantGenerationOutcome::Invalid {
+            candidate: repaired,
+            diagnostics: repaired_diagnostics,
+        });
+    }
+    Ok(AssistantGenerationOutcome::Invalid {
+        candidate: result,
+        diagnostics,
+    })
+}
+
+pub async fn repair_outcome(
+    request: &AssistantRequest,
+    candidate: &AssistantPlan,
+    diagnostics: &[ProposalDiagnostic],
+    project: PathBuf,
+    configured_provider: Option<String>,
+) -> Result<AssistantGenerationOutcome> {
+    validate_request(request)?;
+    if diagnostics.iter().any(|diagnostic| !diagnostic.repairable) {
+        return Err(Error::Message(
+            "assistant proposal contains a non-repairable safety diagnostic".into(),
+        ));
+    }
+    let repair_request = repair_request(request, candidate, diagnostics)?;
+    let mut repaired = propose_once_bounded(&repair_request, project, configured_provider).await?;
+    canonicalize_plan_paths(&mut repaired.proposal)?;
+    let repaired_diagnostics = preflight_plan(&repaired.proposal, request);
+    if repaired_diagnostics.is_empty() {
+        Ok(AssistantGenerationOutcome::Valid(repaired))
+    } else {
+        Ok(AssistantGenerationOutcome::Invalid {
+            candidate: repaired,
+            diagnostics: repaired_diagnostics,
+        })
+    }
+}
+
+fn repair_request(
+    request: &AssistantRequest,
+    candidate: &AssistantPlan,
+    diagnostics: &[ProposalDiagnostic],
+) -> Result<AssistantRequest> {
+    let candidate = serde_json::to_string(candidate).map_err(|_| {
+        Error::Message("assistant candidate could not be encoded for repair".into())
+    })?;
+    let diagnostics = serde_json::to_string(diagnostics).map_err(|_| {
+        Error::Message("assistant diagnostics could not be encoded for repair".into())
+    })?;
+    let mut repaired = request.clone();
+    repaired.prompt = format!(
+        "Repair the rejected suggestion below. Return a complete replacement plan, not a patch. Preserve requestId and sourceRevision, obey the current capability manifest, and resolve every diagnostic without weakening scope or safety rules. Original request: {}\nRejected candidate: {}\nDiagnostics: {}",
+        request.prompt, candidate, diagnostics
+    );
+    if repaired.prompt.len() > MAX_TRANSCRIPT_BYTES {
+        return Err(Error::Message(
+            "assistant repair context exceeds the configured limit".into(),
+        ));
+    }
+    Ok(repaired)
+}
+
+async fn propose_once(
+    request: &AssistantRequest,
+    project: PathBuf,
+    configured_provider: Option<String>,
+) -> Result<AssistantResult> {
     let provider = env::var("SSW_ASSISTANT_PROVIDER")
         .ok()
         .or(configured_provider)
@@ -748,7 +1142,7 @@ pub async fn generate(
             "deterministic-v1".into()
         }
     });
-    let mut result = match provider.as_str() {
+    Ok(match provider.as_str() {
         "fake" => FakeProvider::new(model).propose(request).await?,
         "openai" => {
             let key = env::var("OPENAI_API_KEY").map_err(|_| Error::Message("OpenAI assistance is not configured; set OPENAI_API_KEY in the host environment".into()))?;
@@ -768,10 +1162,20 @@ pub async fn generate(
                 "assistant provider is not allowlisted; use codex, claude, fake, or openai".into(),
             ));
         }
-    };
-    canonicalize_plan_paths(&mut result.proposal)?;
-    validate_plan(&result.proposal, request)?;
-    Ok(result)
+    })
+}
+
+async fn propose_once_bounded(
+    request: &AssistantRequest,
+    project: PathBuf,
+    configured_provider: Option<String>,
+) -> Result<AssistantResult> {
+    tokio::time::timeout(
+        PROVIDER_ATTEMPT_TIMEOUT,
+        propose_once(request, project, configured_provider),
+    )
+    .await
+    .map_err(|_| Error::Message("assistant provider attempt timed out".into()))?
 }
 
 pub async fn converse(
@@ -910,6 +1314,9 @@ pub fn validate_plan(plan: &AssistantPlan, request: &AssistantRequest) -> Result
         ));
     }
     let allowed: HashSet<&str> = OPERATION_TYPES.iter().copied().collect();
+    let standard_bpmn_shapes = bpmn_shape_types();
+    let standard_bpmn_connections = bpmn_connection_types();
+    let standard_event_definitions = bpmn_event_definition_types();
     let nodes = request
         .snapshot
         .pointer("/graph/nodes")
@@ -1009,6 +1416,16 @@ pub fn validate_plan(plan: &AssistantPlan, request: &AssistantRequest) -> Result
         let kind = operation["type"]
             .as_str()
             .ok_or_else(|| Error::Message("assistant operation has no type".into()))?;
+        let operation_diagram_kind = operation["diagramPath"]
+            .as_str()
+            .map(|path| {
+                if path.ends_with(".cmmn") {
+                    "cmmn"
+                } else {
+                    "bpmn"
+                }
+            })
+            .unwrap_or_else(|| request.snapshot["diagramKind"].as_str().unwrap_or("bpmn"));
         if !allowed.contains(kind) {
             return Err(Error::Message(format!(
                 "unsupported assistant operation: {kind}"
@@ -1027,7 +1444,7 @@ pub fn validate_plan(plan: &AssistantPlan, request: &AssistantRequest) -> Result
                     | "set_node_status"
                     | "set_process_reference"
                     | "replace_node_markdown" => operation["nodeId"].as_str() == Some(primary),
-                    "move_element" | "remove_element" => {
+                    "move_element" | "remove_element" | "update_bpmn_properties" => {
                         operation["elementId"].as_str() == Some(primary)
                     }
                     "replace_edge_markdown" => operation["edgeId"].as_str() == Some(primary),
@@ -1047,6 +1464,9 @@ pub fn validate_plan(plan: &AssistantPlan, request: &AssistantRequest) -> Result
             return Err(Error::Message(
                 "assistant providers cannot supply raw diagram XML".into(),
             ));
+        }
+        if let Some(properties) = operation.get("properties") {
+            validate_bpmn_properties(properties)?;
         }
         if operation.get("path").is_some() {
             return Err(Error::Message(
@@ -1082,7 +1502,7 @@ pub fn validate_plan(plan: &AssistantPlan, request: &AssistantRequest) -> Result
         }
         if kind == "update_node_name" {
             let name = operation["name"].as_str().unwrap_or_default();
-            if request.snapshot["diagramKind"] == "cmmn" {
+            if operation_diagram_kind == "cmmn" {
                 let node_id = operation["nodeId"].as_str().unwrap_or_default();
                 if node_types.get(node_id) == Some(&"cmmn:ProcessTask") {
                     validate_qualified_process_name(name)?;
@@ -1104,6 +1524,14 @@ pub fn validate_plan(plan: &AssistantPlan, request: &AssistantRequest) -> Result
         if kind == "add_flow_node" && operation["name"].is_string() {
             let name = operation["name"].as_str().unwrap();
             validate_element_name(name)?;
+        }
+        if matches!(kind, "replace_node_type" | "add_flow_node") {
+            let bpmn_type = operation["bpmnType"].as_str().unwrap_or_default();
+            if !standard_bpmn_shapes.contains(bpmn_type) {
+                return Err(Error::Message(format!(
+                    "unsupported non-standard BPMN type: {bpmn_type}"
+                )));
+            }
         }
         if matches!(
             kind,
@@ -1141,7 +1569,7 @@ pub fn validate_plan(plan: &AssistantPlan, request: &AssistantRequest) -> Result
             }
         }
         if kind == "add_participant" {
-            if request.snapshot["diagramKind"] == "cmmn" {
+            if operation_diagram_kind == "cmmn" {
                 return Err(Error::Message(
                     "BPMN participants require a BPMN diagram".into(),
                 ));
@@ -1156,7 +1584,7 @@ pub fn validate_plan(plan: &AssistantPlan, request: &AssistantRequest) -> Result
             node_types.insert(id, "bpmn:Participant");
         }
         if kind == "connect_message_flow" {
-            if request.snapshot["diagramKind"] == "cmmn" {
+            if operation_diagram_kind == "cmmn" {
                 return Err(Error::Message(
                     "BPMN message flows require a BPMN diagram".into(),
                 ));
@@ -1190,6 +1618,103 @@ pub fn validate_plan(plan: &AssistantPlan, request: &AssistantRequest) -> Result
             node_types.insert(id, "bpmn:MessageFlow");
             created_message_flows.insert(id);
         }
+        if kind == "add_bpmn_element" {
+            if operation_diagram_kind == "cmmn" {
+                return Err(Error::Message(
+                    "BPMN elements require a BPMN diagram".into(),
+                ));
+            }
+            let id = operation["elementId"]
+                .as_str()
+                .ok_or_else(|| Error::Message("BPMN element has no ID".into()))?;
+            valid_id(id)?;
+            if !ids.insert(id) {
+                return Err(Error::Message(format!("duplicate created ID: {id}")));
+            }
+            let bpmn_type = operation["bpmnType"].as_str().unwrap_or_default();
+            if !standard_bpmn_shapes.contains(bpmn_type) {
+                return Err(Error::Message(format!(
+                    "unsupported non-standard BPMN type: {bpmn_type}"
+                )));
+            }
+            for field in ["parentId", "attachToId"] {
+                if let Some(target) = operation[field].as_str()
+                    && !ids.contains(target)
+                {
+                    return Err(Error::Message(format!(
+                        "BPMN element references unknown {field}: {target}"
+                    )));
+                }
+            }
+            if bpmn_type == "bpmn:BoundaryEvent" && !operation["attachToId"].is_string() {
+                return Err(Error::Message(
+                    "bpmn:BoundaryEvent requires attachToId".into(),
+                ));
+            }
+            if let Some(definitions) = operation["eventDefinitions"].as_array() {
+                for definition in definitions {
+                    let event_type = definition.as_str().unwrap_or_default();
+                    if !standard_event_definitions.contains(event_type) {
+                        return Err(Error::Message(format!(
+                            "unsupported non-standard BPMN event definition: {event_type}"
+                        )));
+                    }
+                }
+            }
+            node_types.insert(id, bpmn_type);
+            let category = capability_manifest()["bpmn"]["shapes"]
+                .as_array()
+                .and_then(|items| items.iter().find(|entry| entry["type"] == bpmn_type))
+                .and_then(|entry| entry["category"].as_str())
+                .unwrap_or_default()
+                .to_owned();
+            if matches!(category.as_str(), "activity" | "event" | "attachment") {
+                created_documented_nodes.insert(id);
+            }
+        }
+        if kind == "connect_bpmn" {
+            if operation_diagram_kind == "cmmn" {
+                return Err(Error::Message(
+                    "BPMN connections require a BPMN diagram".into(),
+                ));
+            }
+            let id = operation["connectionId"]
+                .as_str()
+                .ok_or_else(|| Error::Message("BPMN connection has no ID".into()))?;
+            valid_id(id)?;
+            if !ids.insert(id) {
+                return Err(Error::Message(format!("duplicate created ID: {id}")));
+            }
+            let bpmn_type = operation["bpmnType"].as_str().unwrap_or_default();
+            if !standard_bpmn_connections.contains(bpmn_type) {
+                return Err(Error::Message(format!(
+                    "unsupported non-standard BPMN connection: {bpmn_type}"
+                )));
+            }
+            for field in ["sourceId", "targetId"] {
+                let target = operation[field].as_str().unwrap_or_default();
+                if !ids.contains(target) {
+                    return Err(Error::Message(format!(
+                        "BPMN connection references unknown element: {target}"
+                    )));
+                }
+            }
+            node_types.insert(id, bpmn_type);
+            if bpmn_type == "bpmn:MessageFlow" {
+                created_message_flows.insert(id);
+            }
+        }
+        if kind == "update_bpmn_properties" {
+            let id = operation["elementId"].as_str().unwrap_or_default();
+            if !ids.contains(id) {
+                return Err(Error::Message(format!("unknown element: {id}")));
+            }
+            if locked.contains(id) {
+                return Err(Error::Message(format!(
+                    "locked element cannot be changed: {id}"
+                )));
+            }
+        }
         if kind == "move_element" {
             let id = operation["elementId"].as_str().unwrap_or_default();
             if !ids.contains(id) {
@@ -1215,10 +1740,9 @@ pub fn validate_plan(plan: &AssistantPlan, request: &AssistantRequest) -> Result
                 )));
             }
             let connection_type = node_types.get(id).copied().unwrap_or_default();
-            if !matches!(
-                connection_type,
-                "bpmn:SequenceFlow" | "bpmn:MessageFlow" | "cmmn:Association"
-            ) || !ids.remove(id)
+            if !(connection_type == "cmmn:Association"
+                || bpmn_connection_types().contains(connection_type))
+                || !ids.remove(id)
             {
                 return Err(Error::Message(format!("unknown connection: {id}")));
             }
@@ -1266,7 +1790,7 @@ pub fn validate_plan(plan: &AssistantPlan, request: &AssistantRequest) -> Result
             documented_nodes.insert(id);
         }
         if kind == "add_plan_item" {
-            if request.snapshot["diagramKind"] != "cmmn" {
+            if operation_diagram_kind != "cmmn" {
                 return Err(Error::Message(
                     "CMMN plan items require a CMMN diagram".into(),
                 ));
@@ -1296,7 +1820,7 @@ pub fn validate_plan(plan: &AssistantPlan, request: &AssistantRequest) -> Result
             node_types.insert(operation["nodeId"].as_str().unwrap_or_default(), cmmn_type);
         }
         if kind == "connect_cmmn" {
-            if request.snapshot["diagramKind"] != "cmmn" {
+            if operation_diagram_kind != "cmmn" {
                 return Err(Error::Message(
                     "CMMN connections require a CMMN diagram".into(),
                 ));
@@ -1335,12 +1859,395 @@ pub fn validate_plan(plan: &AssistantPlan, request: &AssistantRequest) -> Result
     Ok(())
 }
 
+pub fn preflight_plan(plan: &AssistantPlan, request: &AssistantRequest) -> Vec<ProposalDiagnostic> {
+    let allowed: HashSet<&str> = OPERATION_TYPES.iter().copied().collect();
+    let mut diagnostics = Vec::new();
+    let mut ids: HashSet<String> = request
+        .snapshot
+        .pointer("/graph/nodes")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .chain(
+            request
+                .snapshot
+                .pointer("/graph/flows")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten(),
+        )
+        .filter_map(|element| element["id"].as_str().map(str::to_owned))
+        .collect();
+    let mut created_nodes = HashSet::new();
+    let mut connected_nodes = HashSet::new();
+    let mut required_node_docs = HashSet::new();
+    let mut documented_nodes = HashSet::new();
+    let mut required_edge_docs = HashSet::new();
+    let mut documented_edges = HashSet::new();
+    let shapes = bpmn_shape_types();
+    let connections = bpmn_connection_types();
+    let event_definitions = bpmn_event_definition_types();
+
+    if plan.version != SCHEMA_VERSION
+        || plan.request_id != request.request_id
+        || plan.source_revision
+            != request.snapshot["sourceRevision"]
+                .as_str()
+                .unwrap_or_default()
+    {
+        diagnostics.push(ProposalDiagnostic::error(
+            "invalidCorrelation",
+            "assistant proposal correlation or version is invalid",
+            None,
+            None,
+            false,
+            None,
+        ));
+    }
+    if plan.operations.len() > MAX_OPERATIONS {
+        diagnostics.push(ProposalDiagnostic::error(
+            "operationLimitExceeded",
+            "assistant proposal exceeds the operation limit",
+            None,
+            None,
+            true,
+            Some(json!({"maximum": MAX_OPERATIONS})),
+        ));
+    }
+
+    for (index, operation) in plan.operations.iter().enumerate() {
+        let kind = operation["type"].as_str().unwrap_or_default();
+        if !allowed.contains(kind) {
+            diagnostics.push(ProposalDiagnostic::error(
+                "unsupportedOperation",
+                format!("unsupported assistant operation: {kind}"),
+                Some(index),
+                None,
+                true,
+                Some(json!({"allowedOperations": OPERATION_TYPES})),
+            ));
+            continue;
+        }
+        if operation.get("xml").is_some() || operation.get("rawXml").is_some() {
+            diagnostics.push(ProposalDiagnostic::error(
+                "unsafeRawXml",
+                "assistant providers cannot supply raw diagram XML",
+                Some(index),
+                operation_id(operation),
+                false,
+                None,
+            ));
+        }
+        if operation.get("path").is_some() {
+            diagnostics.push(ProposalDiagnostic::error(
+                "unsafePath",
+                "assistant providers cannot supply composition paths",
+                Some(index),
+                operation_id(operation),
+                false,
+                None,
+            ));
+        }
+        if let Some(properties) = operation.get("properties")
+            && let Err(error) = validate_bpmn_properties(properties)
+        {
+            diagnostics.push(ProposalDiagnostic::error(
+                "unsafeBpmnProperty",
+                error.to_string(),
+                Some(index),
+                operation_id(operation),
+                false,
+                None,
+            ));
+        }
+
+        let created = match kind {
+            "add_flow_node" | "add_plan_item" => operation["nodeId"].as_str(),
+            "add_participant" => operation["participantId"].as_str(),
+            "connect_sequence_flow" | "connect_message_flow" => operation["flowId"].as_str(),
+            "add_bpmn_element" => operation["elementId"].as_str(),
+            "connect_bpmn" => operation["connectionId"].as_str(),
+            "connect_cmmn" => operation["connectionId"].as_str(),
+            _ => None,
+        };
+        if let Some(id) = created {
+            if !ids.insert(id.to_owned()) {
+                diagnostics.push(ProposalDiagnostic::error(
+                    "duplicateId",
+                    format!("duplicate created ID: {id}"),
+                    Some(index),
+                    Some(id.to_owned()),
+                    true,
+                    Some(json!({"action":"chooseUniqueId"})),
+                ));
+            }
+        }
+
+        if matches!(kind, "add_flow_node" | "add_bpmn_element") {
+            let id = operation[if kind == "add_flow_node" {
+                "nodeId"
+            } else {
+                "elementId"
+            }]
+            .as_str()
+            .unwrap_or_default();
+            let bpmn_type = operation["bpmnType"].as_str().unwrap_or_default();
+            if !shapes.contains(bpmn_type) {
+                diagnostics.push(ProposalDiagnostic::error(
+                    "unsupportedBpmnType",
+                    format!("unsupported non-standard BPMN type: {bpmn_type}"),
+                    Some(index),
+                    Some(id.to_owned()),
+                    true,
+                    Some(json!({"standardTypes": shapes})),
+                ));
+            } else {
+                created_nodes.insert(id.to_owned());
+                let documented = kind == "add_flow_node"
+                    || capability_manifest()["bpmn"]["shapes"]
+                        .as_array()
+                        .and_then(|items| items.iter().find(|entry| entry["type"] == bpmn_type))
+                        .and_then(|entry| entry["category"].as_str())
+                        .is_some_and(|category| {
+                            matches!(category, "activity" | "event" | "attachment")
+                        });
+                if documented {
+                    required_node_docs.insert(id.to_owned());
+                }
+            }
+            if let Some(definitions) = operation["eventDefinitions"].as_array() {
+                for definition in definitions {
+                    let definition = definition.as_str().unwrap_or_default();
+                    if !event_definitions.contains(definition) {
+                        diagnostics.push(ProposalDiagnostic::error(
+                            "unsupportedEventDefinition",
+                            format!("unsupported non-standard BPMN event definition: {definition}"),
+                            Some(index),
+                            Some(id.to_owned()),
+                            true,
+                            Some(json!({"standardEventDefinitions": event_definitions})),
+                        ));
+                    }
+                }
+            }
+        }
+        if matches!(
+            kind,
+            "connect_sequence_flow" | "connect_message_flow" | "connect_bpmn"
+        ) {
+            let source = operation["sourceId"].as_str().unwrap_or_default();
+            let target = operation["targetId"].as_str().unwrap_or_default();
+            for endpoint in [source, target] {
+                if ids.contains(endpoint) {
+                    connected_nodes.insert(endpoint.to_owned());
+                } else {
+                    diagnostics.push(ProposalDiagnostic::error(
+                        "unknownEndpoint",
+                        format!("connection references unknown element: {endpoint}"),
+                        Some(index),
+                        Some(endpoint.to_owned()),
+                        true,
+                        Some(json!({"action":"createOrReferenceExistingElement"})),
+                    ));
+                }
+            }
+            let connection_type = if kind == "connect_sequence_flow" {
+                "bpmn:SequenceFlow"
+            } else if kind == "connect_message_flow" {
+                "bpmn:MessageFlow"
+            } else {
+                operation["bpmnType"].as_str().unwrap_or_default()
+            };
+            if kind == "connect_bpmn" && !connections.contains(connection_type) {
+                diagnostics.push(ProposalDiagnostic::error(
+                    "unsupportedBpmnConnection",
+                    format!("unsupported non-standard BPMN connection: {connection_type}"),
+                    Some(index),
+                    operation_id(operation),
+                    true,
+                    Some(json!({"standardConnectionTypes": connections})),
+                ));
+            }
+            if connection_type == "bpmn:MessageFlow" {
+                let id = operation[if kind == "connect_bpmn" {
+                    "connectionId"
+                } else {
+                    "flowId"
+                }]
+                .as_str()
+                .unwrap_or_default();
+                required_edge_docs.insert(id.to_owned());
+            }
+        }
+        if kind == "replace_node_markdown"
+            && let Some(id) = operation["nodeId"].as_str()
+        {
+            documented_nodes.insert(id.to_owned());
+        }
+        if kind == "replace_edge_markdown"
+            && let Some(id) = operation["edgeId"].as_str()
+        {
+            documented_edges.insert(id.to_owned());
+        }
+    }
+
+    for id in required_node_docs.difference(&documented_nodes) {
+        diagnostics.push(ProposalDiagnostic::error(
+            "missingCompanionDocument",
+            format!("created activity or event {id} requires owned Markdown in the same proposal"),
+            None,
+            Some(id.clone()),
+            true,
+            Some(json!({"operationType":"replace_node_markdown","nodeId":id})),
+        ));
+    }
+    for id in required_edge_docs.difference(&documented_edges) {
+        diagnostics.push(ProposalDiagnostic::error(
+            "missingCompanionDocument",
+            format!("message flow {id} requires an edge Markdown contract in the same proposal"),
+            None,
+            Some(id.clone()),
+            true,
+            Some(json!({"operationType":"replace_edge_markdown","edgeId":id})),
+        ));
+    }
+    if request.prompt.to_ascii_lowercase().contains("complete")
+        || request.prompt.to_ascii_lowercase().contains("end-to-end")
+    {
+        let bpmn = request.snapshot["diagramKind"].as_str().unwrap_or("bpmn") == "bpmn";
+        let has_start = request
+            .snapshot
+            .pointer("/graph/nodes")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .any(|node| node["type"] == "bpmn:StartEvent")
+            || plan
+                .operations
+                .iter()
+                .any(|op| op["bpmnType"] == "bpmn:StartEvent");
+        if bpmn && !created_nodes.is_empty() && !has_start {
+            diagnostics.push(ProposalDiagnostic::error(
+                "missingProcessTrigger",
+                "requested complete process needs a valid trigger",
+                None,
+                None,
+                true,
+                Some(json!({"action":"addStartEvent"})),
+            ));
+        }
+        for id in created_nodes.difference(&connected_nodes) {
+            diagnostics.push(ProposalDiagnostic::error(
+                "disconnectedCreatedElement",
+                format!(
+                    "requested complete process leaves newly created element disconnected: {id}"
+                ),
+                None,
+                Some(id.clone()),
+                true,
+                Some(json!({"action":"connectCreatedElement"})),
+            ));
+        }
+    }
+
+    if diagnostics.is_empty()
+        && let Err(error) = validate_plan(plan, request)
+    {
+        diagnostics.push(diagnostic_from_error(error.to_string()));
+    }
+    diagnostics
+}
+
+fn operation_id(operation: &Value) -> Option<String> {
+    [
+        "elementId",
+        "nodeId",
+        "connectionId",
+        "flowId",
+        "edgeId",
+        "participantId",
+    ]
+    .into_iter()
+    .find_map(|field| operation[field].as_str().map(str::to_owned))
+}
+
+fn diagnostic_from_error(message: String) -> ProposalDiagnostic {
+    let lower = message.to_ascii_lowercase();
+    let repairable = ![
+        "raw diagram xml",
+        "path escapes",
+        "composition paths",
+        "credential",
+        "executable",
+        "extension",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle));
+    let code = if lower.contains("locked") {
+        "lockedTarget"
+    } else if lower.contains("stale") || lower.contains("correlation") {
+        "staleOrInvalidCorrelation"
+    } else if lower.contains("unknown") {
+        "unknownReference"
+    } else if lower.contains("markdown") {
+        "missingCompanionDocument"
+    } else if !repairable {
+        "unsafeProposal"
+    } else {
+        "invalidProposal"
+    };
+    ProposalDiagnostic::error(code, message, None, None, repairable, None)
+}
+
 fn concise_label(value: &str) -> bool {
     let value = value.trim();
     !value.is_empty()
         && value.len() <= 80
         && value.split_whitespace().count() <= 12
         && !value.contains('\n')
+}
+
+fn validate_bpmn_properties(properties: &Value) -> Result<()> {
+    let object = properties
+        .as_object()
+        .ok_or_else(|| Error::Message("BPMN properties must be a typed object".into()))?;
+    for (key, value) in object {
+        let normalized = key.to_ascii_lowercase();
+        if matches!(
+            normalized.as_str(),
+            "xml"
+                | "rawxml"
+                | "extensionelements"
+                | "script"
+                | "conditionexpression"
+                | "expression"
+                | "body"
+                | "password"
+                | "credential"
+                | "token"
+                | "apikey"
+                | "secret"
+        ) {
+            return Err(Error::Message(format!(
+                "executable or unregistered BPMN property is not allowed: {key}"
+            )));
+        }
+        let valid = value.is_null()
+            || value.is_string()
+            || value.is_boolean()
+            || value.is_number()
+            || value.as_array().is_some_and(|values| {
+                values.iter().all(|item| {
+                    item.is_null() || item.is_string() || item.is_boolean() || item.is_number()
+                })
+            });
+        if !valid {
+            return Err(Error::Message(format!(
+                "BPMN property {key} must contain bounded typed values"
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn validate_cmmn_member_name(name: &str) -> Result<()> {
@@ -1400,6 +2307,26 @@ pub fn operation_plan_schema() -> Value {
     let diagram_path = json!({"type":"string","minLength":1,"pattern":"^[^/\\\\].*$"});
     let qualified_name = json!({"type":"string","pattern":"^[a-z][A-Za-z0-9]*(\\.[a-z][A-Za-z0-9]*)*\\.[A-Z][A-Za-z0-9]*$"});
     let node_id = json!({"type": "string"});
+    let bpmn_shapes =
+        json!({"type":"string", "enum": bpmn_shape_types().into_iter().collect::<Vec<_>>()});
+    let bpmn_connections =
+        json!({"type":"string", "enum": bpmn_connection_types().into_iter().collect::<Vec<_>>()});
+    let event_definitions = json!({"type":"array", "items":{"type":"string", "enum": bpmn_event_definition_types().into_iter().collect::<Vec<_>>()}});
+    let nullable_id = json!({"anyOf":[{"type":"string"},{"type":"null"}]});
+    let nullable_number = json!({"anyOf":[{"type":"number"},{"type":"null"}]});
+    let nullable_boolean = json!({"anyOf":[{"type":"boolean"},{"type":"null"}]});
+    let bpmn_properties = json!({
+        "type":"object", "additionalProperties":false,
+        "required":["name","architecturalName","implementationStatus","cancelActivity","triggeredByEvent","isForCompensation"],
+        "properties":{
+            "name":{"anyOf":[{"type":"string"},{"type":"null"}]},
+            "architecturalName":{"anyOf":[{"type":"string"},{"type":"null"}]},
+            "implementationStatus":{"anyOf":[{"type":"string","enum":["open","new","modify","locked"]},{"type":"null"}]},
+            "cancelActivity":{"anyOf":[{"type":"boolean"},{"type":"null"}]},
+            "triggeredByEvent":{"anyOf":[{"type":"boolean"},{"type":"null"}]},
+            "isForCompensation":{"anyOf":[{"type":"boolean"},{"type":"null"}]}
+        }
+    });
     json!({
         "type": "object", "additionalProperties": false,
         "required": ["version", "requestId", "sourceRevision", "summary", "assumptions", "warnings", "operations"],
@@ -1409,7 +2336,7 @@ pub fn operation_plan_schema() -> Value {
             "assumptions": {"type": "array", "items": {"type": "string"}},
             "warnings": {"type": "array", "items": {"type": "string"}},
             "operations": {"type": "array", "maxItems": MAX_OPERATIONS, "items": {"anyOf": [
-                operation(&["type", "diagramPath", "nodeId", "bpmnType"], json!({"type":{"type":"string","const":"replace_node_type"},"diagramPath":diagram_path,"nodeId":node_id,"bpmnType":{"type":"string"}})),
+                operation(&["type", "diagramPath", "nodeId", "bpmnType"], json!({"type":{"type":"string","const":"replace_node_type"},"diagramPath":diagram_path,"nodeId":node_id,"bpmnType":bpmn_shapes.clone()})),
                 operation(&["type", "diagramPath", "nodeId", "label"], json!({"type":{"type":"string","const":"update_node_label"},"diagramPath":diagram_path,"nodeId":node_id,"label":{"type":"string"}})),
                 operation(&["type", "diagramPath", "nodeId", "name"], json!({"type":{"type":"string","const":"update_node_name"},"diagramPath":diagram_path,"nodeId":node_id,"name":{"type":"string"}})),
                 operation(&["type", "diagramPath", "nodeId", "status"], json!({"type":{"type":"string","const":"set_node_status"},"diagramPath":diagram_path,"nodeId":node_id,"status":{"type":"string","enum":["open","new","modify","locked"]}})),
@@ -1417,10 +2344,13 @@ pub fn operation_plan_schema() -> Value {
                 operation(&["type", "qualifiedName"], json!({"type":{"type":"string","const":"create_process"},"qualifiedName":qualified_name})),
                 operation(&["type", "qualifiedName"], json!({"type":{"type":"string","const":"open_process"},"qualifiedName":qualified_name})),
                 operation(&["type", "oldQualifiedName", "newQualifiedName"], json!({"type":{"type":"string","const":"rename_process"},"oldQualifiedName":qualified_name,"newQualifiedName":qualified_name})),
-                operation(&["type", "diagramPath", "nodeId", "bpmnType", "name", "label", "x", "y"], json!({"type":{"type":"string","const":"add_flow_node"},"diagramPath":diagram_path,"nodeId":node_id,"bpmnType":{"type":"string"},"name":{"type":"string"},"label":{"type":"string"},"x":{"type":"number"},"y":{"type":"number"}})),
+                operation(&["type", "diagramPath", "nodeId", "bpmnType", "name", "label", "x", "y"], json!({"type":{"type":"string","const":"add_flow_node"},"diagramPath":diagram_path,"nodeId":node_id,"bpmnType":bpmn_shapes.clone(),"name":{"type":"string"},"label":{"type":"string"},"x":{"type":"number"},"y":{"type":"number"}})),
                 operation(&["type", "diagramPath", "flowId", "sourceId", "targetId"], json!({"type":{"type":"string","const":"connect_sequence_flow"},"diagramPath":diagram_path,"flowId":{"type":"string"},"sourceId":{"type":"string"},"targetId":{"type":"string"}})),
                 operation(&["type", "diagramPath", "participantId", "label", "x", "y"], json!({"type":{"type":"string","const":"add_participant"},"diagramPath":diagram_path,"participantId":{"type":"string"},"label":{"type":"string"},"x":{"type":"number"},"y":{"type":"number"}})),
                 operation(&["type", "diagramPath", "flowId", "sourceId", "targetId", "label"], json!({"type":{"type":"string","const":"connect_message_flow"},"diagramPath":diagram_path,"flowId":{"type":"string"},"sourceId":{"type":"string"},"targetId":{"type":"string"},"label":{"type":"string","minLength":1,"maxLength":80}})),
+                operation(&["type", "diagramPath", "elementId", "bpmnType", "parentId", "attachToId", "properties", "eventDefinitions", "x", "y", "isExpanded"], json!({"type":{"type":"string","const":"add_bpmn_element"},"diagramPath":diagram_path,"elementId":{"type":"string"},"bpmnType":bpmn_shapes,"parentId":nullable_id.clone(),"attachToId":nullable_id,"properties":bpmn_properties.clone(),"eventDefinitions":event_definitions,"x":nullable_number.clone(),"y":nullable_number,"isExpanded":nullable_boolean})),
+                operation(&["type", "diagramPath", "connectionId", "bpmnType", "sourceId", "targetId", "properties"], json!({"type":{"type":"string","const":"connect_bpmn"},"diagramPath":diagram_path,"connectionId":{"type":"string"},"bpmnType":bpmn_connections,"sourceId":{"type":"string"},"targetId":{"type":"string"},"properties":bpmn_properties.clone()})),
+                operation(&["type", "diagramPath", "elementId", "properties"], json!({"type":{"type":"string","const":"update_bpmn_properties"},"diagramPath":diagram_path,"elementId":{"type":"string"},"properties":bpmn_properties})),
                 operation(&["type", "diagramPath", "elementId", "x", "y"], json!({"type":{"type":"string","const":"move_element"},"diagramPath":diagram_path,"elementId":{"type":"string"},"x":{"type":"number"},"y":{"type":"number"}})),
                 operation(&["type", "diagramPath", "elementId"], json!({"type":{"type":"string","const":"remove_element"},"diagramPath":diagram_path,"elementId":{"type":"string"}})),
                 operation(&["type", "diagramPath", "flowId"], json!({"type":{"type":"string","const":"disconnect_flow"},"diagramPath":diagram_path,"flowId":{"type":"string"}})),
@@ -1441,7 +2371,7 @@ mod tests {
         AssistantRequest {
             request_id: "request-1".into(),
             prompt: "Improve it".into(),
-            snapshot: json!({"version":"2.0","diagramPath":"main.bpmn","sourceRevision":"abc","primaryNodeId":"Task_1","graph":{"nodes":[{"id":"Task_1","name":"work","label":"Work","status":"open"}]}}),
+            snapshot: json!({"version":"3.0","diagramPath":"main.bpmn","sourceRevision":"abc","primaryNodeId":"Task_1","graph":{"nodes":[{"id":"Task_1","name":"work","label":"Work","status":"open"}]}}),
             turns: vec![],
         }
     }
@@ -1449,7 +2379,7 @@ mod tests {
     fn conversation_request() -> AssistantConversationRequest {
         AssistantConversationRequest {
             request_id: "conversation-1".into(),
-            snapshot: json!({"version":"2.0","scope":"node","diagramPath":"main.bpmn","sourceRevision":"abc","primaryElementId":"Task_1","primaryNodeId":"Task_1","graph":{"nodes":[{"id":"Task_1","type":"bpmn:Task","name":"sales.Order#work","label":"Work","status":"open"}],"flows":[]}}),
+            snapshot: json!({"version":"3.0","scope":"node","diagramPath":"main.bpmn","sourceRevision":"abc","primaryElementId":"Task_1","primaryNodeId":"Task_1","graph":{"nodes":[{"id":"Task_1","type":"bpmn:Task","name":"sales.Order#work","label":"Work","status":"open"}],"flows":[]}}),
             turns: vec![AssistantTurn {
                 role: AssistantTurnRole::User,
                 text: "What should this task do?".into(),
@@ -1631,7 +2561,7 @@ mod tests {
             .unwrap()
             .as_array()
             .unwrap();
-        assert_eq!(variants.len(), 20);
+        assert_eq!(variants.len(), OPERATION_TYPES.len());
         assert!(
             variants
                 .iter()
@@ -1688,7 +2618,7 @@ mod tests {
             request_id: "request-s3".into(),
             prompt: "Add an S3 pool".into(),
             snapshot: json!({
-                "version":"2.0", "diagramKind":"bpmn", "diagramPath":"main.bpmn", "sourceRevision":"abc",
+                "version":"3.0", "diagramKind":"bpmn", "diagramPath":"main.bpmn", "sourceRevision":"abc",
                 "graph":{"nodes":[{"id":"Task_1","type":"bpmn:ServiceTask","name":"sales.Order#saveData","status":"open"}],"flows":[]}
             }),
             turns: vec![],
@@ -1718,7 +2648,7 @@ mod tests {
             request_id: "request-cmmn".into(),
             prompt: "Trace the need to its design".into(),
             snapshot: json!({
-                "version":"2.0", "diagramKind":"cmmn", "diagramPath":"cybling/main.cmmn", "sourceRevision":"cmmn-rev",
+                "version":"3.0", "diagramKind":"cmmn", "diagramPath":"cybling/main.cmmn", "sourceRevision":"cmmn-rev",
                 "graph":{"nodes":[{"id":"PlanItem_Need","type":"cmmn:HumanTask","name":"cybling#captureNeed","status":"open"}],"flows":[]}
             }),
             turns: vec![],
@@ -1768,5 +2698,152 @@ mod tests {
         assert_eq!(plan.operations[0]["path"], "cybling-setup/main.bpmn");
         plan.operations[0]["path"] = json!("");
         assert!(canonicalize_plan_paths(&mut plan).is_err());
+    }
+
+    #[test]
+    fn generated_manifest_and_schema_cover_standard_bpmn_without_a_preferred_allowlist() {
+        let manifest = capability_manifest();
+        assert_eq!(manifest["version"], SCHEMA_VERSION);
+        assert_eq!(manifest["digest"].as_str().unwrap().len(), 64);
+        let shapes = bpmn_shape_types();
+        for kind in [
+            "bpmn:ReceiveTask",
+            "bpmn:SendTask",
+            "bpmn:ScriptTask",
+            "bpmn:BusinessRuleTask",
+            "bpmn:BoundaryEvent",
+            "bpmn:Lane",
+            "bpmn:DataObjectReference",
+            "bpmn:TextAnnotation",
+        ] {
+            assert!(shapes.contains(kind), "missing generated BPMN shape {kind}");
+        }
+        assert!(!shapes.contains("bpmn:Association"));
+        assert!(bpmn_connection_types().contains("bpmn:Association"));
+
+        let schema = operation_plan_schema();
+        let generic = schema
+            .pointer("/properties/operations/items/anyOf")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|variant| {
+                variant.pointer("/properties/type/const") == Some(&json!("add_bpmn_element"))
+            })
+            .unwrap();
+        let advertised = generic
+            .pointer("/properties/bpmnType/enum")
+            .unwrap()
+            .as_array()
+            .unwrap();
+        assert!(advertised.contains(&json!("bpmn:ReceiveTask")));
+        assert!(!advertised.contains(&json!("vendor:MagicTask")));
+    }
+
+    #[test]
+    fn preflight_collects_independent_findings_and_accepts_valid_fragments() {
+        let mut request = request();
+        request.snapshot["diagramKind"] = json!("bpmn");
+        request.snapshot["scope"] = json!("diagram");
+        request.snapshot["primaryNodeId"] = Value::Null;
+        request.snapshot["graph"]["flows"] = json!([]);
+        let invalid = AssistantPlan {
+            version: SCHEMA_VERSION.into(),
+            request_id: request.request_id.clone(),
+            source_revision: "abc".into(),
+            summary: "Broken candidate".into(),
+            assumptions: vec![],
+            warnings: vec![],
+            operations: vec![
+                json!({"type":"add_bpmn_element","diagramPath":"main.bpmn","elementId":"Task_1","bpmnType":"bpmn:ReceiveTask","parentId":null,"attachToId":null,"properties":{"name":"Receive"},"eventDefinitions":[],"x":200,"y":160,"isExpanded":null}),
+                json!({"type":"connect_bpmn","diagramPath":"main.bpmn","connectionId":"Message_1","bpmnType":"bpmn:MessageFlow","sourceId":"Missing_A","targetId":"Missing_B","properties":{"name":"request"}}),
+                json!({"type":"update_bpmn_properties","diagramPath":"main.bpmn","elementId":"Task_1","properties":{"apiKey":"must-not-enter-repair"}}),
+            ],
+        };
+        let diagnostics = preflight_plan(&invalid, &request);
+        assert!(diagnostics.iter().any(|item| item.code == "duplicateId"));
+        assert_eq!(
+            diagnostics
+                .iter()
+                .filter(|item| item.code == "unknownEndpoint")
+                .count(),
+            2
+        );
+        assert!(
+            diagnostics
+                .iter()
+                .any(|item| item.code == "unsafeBpmnProperty" && !item.repairable)
+        );
+        assert_eq!(
+            diagnostics
+                .iter()
+                .filter(|item| item.code == "missingCompanionDocument")
+                .count(),
+            2
+        );
+
+        let fragment = AssistantPlan {
+            version: SCHEMA_VERSION.into(),
+            request_id: request.request_id.clone(),
+            source_revision: "abc".into(),
+            summary: "Intentional fragment".into(),
+            assumptions: vec![],
+            warnings: vec![],
+            operations: vec![
+                json!({"type":"add_bpmn_element","diagramPath":"main.bpmn","elementId":"Gateway_1","bpmnType":"bpmn:ExclusiveGateway","parentId":null,"attachToId":null,"properties":{},"eventDefinitions":[],"x":200,"y":160,"isExpanded":null}),
+            ],
+        };
+        assert!(preflight_plan(&fragment, &request).is_empty());
+        request.prompt = "Create a complete end-to-end process".into();
+        assert!(
+            preflight_plan(&fragment, &request)
+                .iter()
+                .any(|item| item.code == "missingProcessTrigger" && item.repairable)
+        );
+        assert!(
+            preflight_plan(&fragment, &request)
+                .iter()
+                .any(|item| item.code == "disconnectedCreatedElement" && item.repairable)
+        );
+    }
+
+    #[tokio::test]
+    async fn generation_repairs_once_and_returns_diagnostics_when_repair_still_fails() {
+        let mut repairable = request();
+        repairable.prompt = "[repairable]".into();
+        let repaired = generate_outcome(&repairable, PathBuf::new(), Some("fake".into()))
+            .await
+            .unwrap();
+        assert!(matches!(repaired, AssistantGenerationOutcome::Valid(_)));
+
+        let mut persistent = request();
+        persistent.prompt = "[repair-always-fails]".into();
+        let rejected = generate_outcome(&persistent, PathBuf::new(), Some("fake".into()))
+            .await
+            .unwrap();
+        match rejected {
+            AssistantGenerationOutcome::Invalid {
+                candidate,
+                diagnostics,
+            } => {
+                assert!(
+                    candidate
+                        .proposal
+                        .operations
+                        .iter()
+                        .any(|operation| { operation["bpmnType"] == "bpmn:ReceiveTask" })
+                );
+                assert!(diagnostics.iter().all(|diagnostic| diagnostic.repairable));
+                assert!(
+                    diagnostics
+                        .iter()
+                        .any(|diagnostic| { diagnostic.code == "missingCompanionDocument" })
+                );
+            }
+            AssistantGenerationOutcome::Valid(_) => {
+                panic!("persistent invalid fixture unexpectedly passed")
+            }
+        }
     }
 }

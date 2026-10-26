@@ -140,6 +140,7 @@ pub enum DiagnosticCode {
     EmbeddingHeaderMalformed,
     EmbeddingHeaderStale,
     EmbeddingHeaderChunkMismatch,
+    NameEmbeddingDerivationFailed,
 }
 
 impl DiagnosticCode {
@@ -150,6 +151,7 @@ impl DiagnosticCode {
                 | Self::EmbeddingHeaderMalformed
                 | Self::EmbeddingHeaderStale
                 | Self::EmbeddingHeaderChunkMismatch
+                | Self::NameEmbeddingDerivationFailed
         )
     }
 
@@ -207,6 +209,8 @@ pub struct SnapshotSummary {
     pub retrieval_mode: String,
     pub vector_ready: bool,
     pub vector_readiness: VectorReadiness,
+    pub name_vector_readiness: VectorReadiness,
+    pub description_vector_readiness: VectorReadiness,
     pub loaded_at_epoch_ms: u128,
     pub diagrams: usize,
     pub entities: usize,
@@ -221,6 +225,9 @@ pub struct EntityResult {
     pub entity: GraphEntity,
     pub citation: Option<SourceCitation>,
     pub relations: Vec<GraphRelation>,
+    pub breadcrumbs: Vec<String>,
+    pub breadcrumbs_truncated: bool,
+    pub name_vector_readiness: VectorReadiness,
     pub revision: String,
 }
 
@@ -261,6 +268,8 @@ pub struct PlanScopeCandidate {
     pub entity: GraphEntity,
     pub citation: SourceCitation,
     pub breadcrumb: String,
+    pub breadcrumbs: Vec<String>,
+    pub breadcrumbs_truncated: bool,
     pub score: u32,
 }
 
@@ -442,6 +451,7 @@ pub struct GraphSnapshot {
     pub reverse_dependencies: BTreeMap<String, BTreeSet<String>>,
     pub reuse: BuildReuseStats,
     parsed_diagrams: BTreeMap<String, ParsedDiagram>,
+    imported_vectors: BTreeSet<String>,
     internal_chunks: HashMap<NodeId, String>,
     embedding_cache: BTreeMap<(String, String), Vec<f32>>,
     embedding_name: String,
@@ -601,6 +611,26 @@ struct ParsedDiagram {
     elements: Vec<ParsedElement>,
 }
 
+fn composition_target(element: &ParsedElement) -> Option<PathBuf> {
+    element.composition.as_ref().map(|name| {
+        PathBuf::from(name.replace('.', "/")).join(
+            if element
+                .element_type
+                .to_ascii_lowercase()
+                .ends_with("casetask")
+            {
+                "main.cmmn"
+            } else {
+                "main.bpmn"
+            },
+        )
+    })
+}
+
+pub fn is_downward_relation(kind: &str) -> bool {
+    matches!(kind, "CONTAINS" | "REFERENCES")
+}
+
 pub fn load_schematic_graph(
     project: impl AsRef<Path>,
     options: LoadOptions,
@@ -679,7 +709,7 @@ fn load_schematic_graph_with_previous(
         parsed_diagrams.insert(relative_key.clone(), diagram.clone());
         for element in &diagram.elements {
             if let Some(name) = &element.composition {
-                let target = PathBuf::from(name.replace('.', "/")).join("main.bpmn");
+                let target = composition_target(element).unwrap();
                 if schematics.join(&target).is_file() {
                     dependencies
                         .entry(relative_key.clone())
@@ -687,13 +717,12 @@ fn load_schematic_graph_with_previous(
                         .insert(target.to_string_lossy().replace('\\', "/"));
                     queue.push_back(target);
                 } else {
-                    skipped_elements.insert((relative.clone(), element.id.clone()));
                     diagnostics.push(Diagnostic {
                         code: DiagnosticCode::GraphStructure,
                         level: "warning".into(),
                         message: format!(
-                            "skipped node {} because referenced composition {name} does not exist",
-                            element.id
+                            "node {} has unresolved referenced composition {name}; create {} through composition navigation",
+                            element.id, target.display()
                         ),
                         source: Some(relative.to_string_lossy().replace('\\', "/")),
                     });
@@ -986,17 +1015,6 @@ fn load_schematic_graph_with_previous(
                     source_id: Some(element.id.clone()),
                 },
             );
-            let containment_source = element
-                .parent
-                .as_ref()
-                .and_then(|parent| source_to_urn.get(&(relative.clone(), parent.clone())))
-                .cloned()
-                .unwrap_or_else(|| diagram_id.clone());
-            relations.push(GraphRelation {
-                relation_type: "CONTAINS".into(),
-                source: containment_source,
-                target: id.clone(),
-            });
             add_chunks(
                 &project_id,
                 &id,
@@ -1098,6 +1116,24 @@ fn load_schematic_graph_with_previous(
             else {
                 continue;
             };
+            let diagram_id = diagram_urns.get(relative).unwrap();
+            let containment_source = match element.parent.as_ref() {
+                Some(parent) => source_to_urn
+                    .get(&(relative.clone(), parent.clone()))
+                    .ok_or_else(|| {
+                        Error::Message(format!(
+                            "{}: node {} has unavailable parent {parent}",
+                            relative.display(),
+                            element.id
+                        ))
+                    })?,
+                None => diagram_id,
+            };
+            relations.push(GraphRelation {
+                relation_type: "CONTAINS".into(),
+                source: containment_source.clone(),
+                target: element_urn.clone(),
+            });
             if let Some(source) = &element.source {
                 let Some(endpoint) = source_to_urn.get(&(relative.clone(), source.clone())) else {
                     continue;
@@ -1118,11 +1154,20 @@ fn load_schematic_graph_with_previous(
                     target: endpoint.clone(),
                 });
             }
-            if let Some(name) = &element.composition {
-                let target_path = PathBuf::from(name.replace('.', "/")).join("main.bpmn");
+            if element.composition.is_some() {
+                let target_path = composition_target(element).unwrap();
                 if let Some(target) = diagram_urns.get(&target_path) {
                     relations.push(GraphRelation {
-                        relation_type: "COMPOSES_TO".into(),
+                        relation_type: if element
+                            .element_type
+                            .to_ascii_lowercase()
+                            .ends_with("casetask")
+                        {
+                            "CONTAINS"
+                        } else {
+                            "REFERENCES"
+                        }
+                        .into(),
                         source: element_urn.clone(),
                         target: target.clone(),
                     });
@@ -1147,6 +1192,104 @@ fn load_schematic_graph_with_previous(
                 });
             }
         }
+    }
+    let root_entity = diagram_urns.get(&PathBuf::from("main.cmmn")).unwrap();
+    let mut reached = BTreeSet::from([root_entity.clone()]);
+    let mut frontier = vec![root_entity.clone()];
+    while let Some(current) = frontier.pop() {
+        for relation in relations
+            .iter()
+            .filter(|r| r.source == current && is_downward_relation(&r.relation_type))
+        {
+            if reached.insert(relation.target.clone()) {
+                frontier.push(relation.target.clone());
+            }
+        }
+    }
+    if let Some(id) = entities.keys().find(|id| !reached.contains(*id)) {
+        return Err(Error::Message(format!(
+            "compiled entity {id} is not connected to the root"
+        )));
+    }
+    let mut indegree = entities
+        .keys()
+        .map(|id| (id.clone(), 0usize))
+        .collect::<BTreeMap<_, _>>();
+    let mut children = BTreeMap::<String, Vec<String>>::new();
+    for r in relations.iter().filter(|r| r.relation_type == "CONTAINS") {
+        *indegree.get_mut(&r.target).unwrap() += 1;
+        children
+            .entry(r.source.clone())
+            .or_default()
+            .push(r.target.clone());
+    }
+    let mut queue = indegree
+        .iter()
+        .filter(|(_, degree)| **degree == 0)
+        .map(|(id, _)| id.clone())
+        .collect::<Vec<_>>();
+    let mut removed = 0;
+    while let Some(id) = queue.pop() {
+        removed += 1;
+        for child in children.get(&id).into_iter().flatten() {
+            let degree = indegree.get_mut(child).unwrap();
+            *degree -= 1;
+            if *degree == 0 {
+                queue.push(child.clone());
+            }
+        }
+    }
+    if removed != entities.len() {
+        return Err(Error::Message(
+            "compiled graph contains a containment cycle".into(),
+        ));
+    }
+    for entity in entities.values() {
+        let Some(input) = name_embedding_input(entity) else {
+            continue;
+        };
+        add_chunks(
+            &project_id,
+            &entity.id,
+            &input,
+            &options.limits,
+            &embedding_name,
+            default_dimensions,
+            "name",
+            &mut chunks,
+        );
+        let path = name_artifact_path(&root, &entity.id)?;
+        let (envelope, diagnostic) = match fs::read(&path) {
+            Ok(bytes) if bytes.len() <= crate::embedding_document::MAX_HEADER_BYTES => {
+                match serde_json::from_slice::<NameArtifact>(&bytes) {
+                    Ok(artifact) if artifact.schema == "ssw.name-embedding/v1" => {
+                        (Some(artifact.embedding), None)
+                    }
+                    _ => (None, Some("invalid name embedding artifact".into())),
+                }
+            }
+            Ok(_) => (
+                None,
+                Some("name embedding artifact exceeds size limit".into()),
+            ),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (None, None),
+            Err(error) => (None, Some(error.to_string())),
+        };
+        collect_artifact_vectors(
+            envelope,
+            diagnostic,
+            &input,
+            &entity.id,
+            &entity.id,
+            "name",
+            &embedding_name,
+            embedding_profile_dimensions(&options.embedding),
+            &chunks,
+            &mut artifact_vectors,
+            &mut accepted_envelopes,
+            &mut diagnostics,
+            path.strip_prefix(&root).unwrap_or(&path),
+        );
     }
     let mut internal = HashMap::new();
     let mut urn_to_node = HashMap::new();
@@ -1190,6 +1333,9 @@ fn load_schematic_graph_with_previous(
             db.create_edge(*owner, n, "DOCUMENTED_BY");
         }
         let mut citation = source_map.get(&chunk.owner_id).cloned().unwrap();
+        if chunk.document_role == "name" {
+            citation.document = None;
+        }
         if let Some(document) = contract_chunk_sources.get(&chunk.id) {
             citation.document = Some(document.clone());
         }
@@ -1223,10 +1369,34 @@ fn load_schematic_graph_with_previous(
     let source_manifest = build_source_manifest(&schematics)?;
     let envelope_refs = accepted_envelopes.iter().collect::<Vec<_>>();
     let embedding_revision = embedding_revision(&envelope_refs);
-    let vector_ready = !chunks.is_empty() && artifact_vectors.len() == chunks.len();
+    let readiness_for = |name_role: bool| {
+        let records = chunks
+            .values()
+            .filter(|c| (c.document_role == "name") == name_role)
+            .collect::<Vec<_>>();
+        if records.is_empty() {
+            VectorReadiness::NotApplicable
+        } else if records.iter().all(|c| artifact_vectors.contains_key(&c.id)) {
+            VectorReadiness::Current
+        } else if diagnostics.iter().any(|d| {
+            d.code.is_vector()
+                && !d.code.is_expected_pending()
+                && d.source
+                    .as_ref()
+                    .is_some_and(|source| source.contains("/embeddings/names/"))
+                    == name_role
+        }) {
+            VectorReadiness::Degraded
+        } else {
+            VectorReadiness::Pending
+        }
+    };
+    let name_vector_readiness = readiness_for(true);
+    let description_vector_readiness = readiness_for(false);
+    let vector_ready = !artifact_vectors.is_empty();
     let vector_readiness = if chunks.is_empty() {
         VectorReadiness::NotApplicable
-    } else if vector_ready {
+    } else if artifact_vectors.len() == chunks.len() {
         VectorReadiness::Current
     } else if diagnostics
         .iter()
@@ -1250,6 +1420,8 @@ fn load_schematic_graph_with_previous(
         retrieval_mode: if vector_ready { "hybrid" } else { "text" }.into(),
         vector_ready,
         vector_readiness,
+        name_vector_readiness,
+        description_vector_readiness,
         loaded_at_epoch_ms: SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
@@ -1282,6 +1454,7 @@ fn load_schematic_graph_with_previous(
         reverse_dependencies,
         reuse,
         parsed_diagrams,
+        imported_vectors: artifact_vectors.keys().cloned().collect(),
         internal_chunks: internal,
         embedding_cache,
         embedding_name,
@@ -1328,7 +1501,26 @@ impl GraphSnapshot {
             )));
         }
         let entity = candidates[0].clone();
+        let (breadcrumbs, breadcrumbs_truncated) = self.breadcrumbs(&entity.id, 4);
+        let name_chunks = self
+            .chunks
+            .values()
+            .filter(|c| c.owner_id == entity.id && c.document_role == "name")
+            .collect::<Vec<_>>();
+        let name_vector_readiness = if name_chunks.is_empty() {
+            VectorReadiness::NotApplicable
+        } else if name_chunks
+            .iter()
+            .all(|c| self.imported_vectors.contains(&c.id))
+        {
+            VectorReadiness::Current
+        } else {
+            VectorReadiness::Pending
+        };
         Ok(EntityResult {
+            breadcrumbs,
+            breadcrumbs_truncated,
+            name_vector_readiness,
             relations: self
                 .relations
                 .iter()
@@ -1360,7 +1552,15 @@ impl GraphSnapshot {
             let mut next = Vec::new();
             for current in frontier {
                 for r in &self.relations {
-                    if !relation_types.is_empty() && !relation_types.contains(&r.relation_type) {
+                    if !relation_types.is_empty()
+                        && !relation_types.iter().any(|kind| {
+                            if kind == "COMPOSES_TO" {
+                                r.relation_type == "REFERENCES"
+                            } else {
+                                kind == &r.relation_type
+                            }
+                        })
+                    {
                         continue;
                     }
                     let candidate = match direction {
@@ -1431,6 +1631,7 @@ impl GraphSnapshot {
             )
             .map_err(graph_error)?;
         let mut out = Vec::new();
+        let mut seen_owners = BTreeSet::new();
         for (node, score) in matches {
             if let Some(chunk_id) = self.internal_chunks.get(&node)
                 && let Some(chunk) = self.chunks.get(chunk_id)
@@ -1441,6 +1642,9 @@ impl GraphSnapshot {
                 let graph_distance = neighborhood
                     .and_then(|root| self.graph_distance(root, &entity.id, max_distance));
                 if neighborhood.is_some() && graph_distance.is_none() {
+                    continue;
+                }
+                if !seen_owners.insert(entity.id.clone()) {
                     continue;
                 }
                 out.push(SearchResult {
@@ -1524,6 +1728,61 @@ impl GraphSnapshot {
         }
     }
 
+    fn is_occurrence_candidate(&self, entity: &GraphEntity) -> bool {
+        let Some(citation) = self.source_map.get(&entity.id) else {
+            return false;
+        };
+        let Some(diagram) = self.parsed_diagrams.get(&citation.diagram) else {
+            return false;
+        };
+        !diagram.elements.iter().any(|e| {
+            e.definition_ref.as_deref() == entity.source_id.as_deref() && e.definition_ref.is_some()
+        })
+    }
+
+    pub fn breadcrumbs(&self, id: &str, limit: usize) -> (Vec<String>, bool) {
+        let mut paths = Vec::new();
+        let mut queue = VecDeque::from([(id.to_string(), vec![id.to_string()])]);
+        let mut steps = 0;
+        let mut truncated = false;
+        while let Some((current, path)) = queue.pop_front() {
+            steps += 1;
+            if steps > self.limits.max_entities || paths.len() >= limit {
+                truncated = true;
+                break;
+            }
+            if current == self.summary.root_id {
+                paths.push(
+                    path.iter()
+                        .rev()
+                        .filter_map(|id| self.entities.get(id))
+                        .map(|e| {
+                            if !e.label.is_empty() {
+                                e.label.clone()
+                            } else {
+                                e.name.clone().unwrap_or_else(|| e.element_type.clone())
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join(" › "),
+                );
+                continue;
+            }
+            for r in self
+                .relations
+                .iter()
+                .filter(|r| r.target == current && is_downward_relation(&r.relation_type))
+            {
+                if !path.contains(&r.source) {
+                    let mut next = path.clone();
+                    next.push(r.source.clone());
+                    queue.push_back((r.source.clone(), next));
+                }
+            }
+        }
+        (paths, truncated)
+    }
+
     pub fn resolve_plan_intent(
         &self,
         language: &str,
@@ -1534,10 +1793,13 @@ impl GraphSnapshot {
             return Err(Error::Message("describe the diagram scope to plan".into()));
         }
         let terms = tokenize(&query);
+        let semantic = self.search(language, None, &[], None, 0, self.limits.max_results)?;
         let mut candidates = self
             .entities
             .values()
-            .filter(|entity| entity.kind != EntityKind::DocumentChunk)
+            .filter(|entity| {
+                entity.kind != EntityKind::DocumentChunk && self.is_occurrence_candidate(entity)
+            })
             .filter_map(|entity| {
                 let citation = self.source_map.get(&entity.id)?.clone();
                 let haystack = format!(
@@ -1558,18 +1820,45 @@ impl GraphSnapshot {
                     .iter()
                     .filter(|term| haystack.contains(term.as_str()))
                     .count();
-                if !exact && term_hits == 0 {
+                let hybrid = semantic
+                    .iter()
+                    .find(|r| r.owner.id == entity.id)
+                    .map(|r| (r.score.clamp(0.0, 1.0) * 100.0) as u32)
+                    .unwrap_or(0);
+                if !exact && term_hits == 0 && hybrid == 0 {
                     return None;
                 }
+                let identity = format!("{} {}", entity.label, entity.name.as_deref().unwrap_or(""))
+                    .to_ascii_lowercase();
+                let identity_hits = terms
+                    .iter()
+                    .filter(|term| identity.contains(term.as_str()))
+                    .count();
+                let package_hits = query
+                    .split_whitespace()
+                    .filter(|term| {
+                        term.contains('.')
+                            && entity.owner_name.to_ascii_lowercase().contains(
+                                term.trim_matches(|c: char| !c.is_alphanumeric() && c != '.'),
+                            )
+                    })
+                    .count();
                 let score = if exact {
                     10_000
                 } else {
-                    (term_hits * 100) as u32
+                    (term_hits * 100 + identity_hits * 250 + package_hits * 400) as u32 + hybrid
                 } + u32::from(entity.development_scope_eligible) * 10
                     + u32::from(haystack.contains(&query));
                 Some(PlanScopeCandidate {
                     entity: entity.clone(),
-                    breadcrumb: format!("{} › {}", entity.owner_name, citation.diagram),
+                    breadcrumb: self
+                        .breadcrumbs(&entity.id, 4)
+                        .0
+                        .first()
+                        .cloned()
+                        .unwrap_or_else(|| entity.owner_name.clone()),
+                    breadcrumbs: self.breadcrumbs(&entity.id, 4).0,
+                    breadcrumbs_truncated: self.breadcrumbs(&entity.id, 4).1,
                     citation,
                     score,
                 })
@@ -1599,8 +1888,7 @@ impl GraphSnapshot {
         let mut frontier = vec![boundary.clone()];
         while let Some(current) = frontier.pop() {
             for relation in self.relations.iter().filter(|relation| {
-                relation.source == current
-                    && matches!(relation.relation_type.as_str(), "CONTAINS" | "COMPOSES_TO")
+                relation.source == current && is_downward_relation(&relation.relation_type)
             }) {
                 if included.insert(relation.target.clone()) {
                     frontier.push(relation.target.clone());
@@ -1705,11 +1993,29 @@ impl GraphSnapshot {
             &root.id,
             targets
                 .iter()
-                .map(|entity| (&entity.id, entity.implementation_status, &entity.markdown))
+                .map(|entity| {
+                    (
+                        &entity.id,
+                        &entity.name,
+                        &entity.label,
+                        &entity.element_type,
+                        entity.implementation_status,
+                        &entity.markdown,
+                    )
+                })
                 .collect::<Vec<_>>(),
             context_only
                 .iter()
-                .map(|entity| (&entity.id, entity.implementation_status, &entity.markdown))
+                .map(|entity| {
+                    (
+                        &entity.id,
+                        &entity.name,
+                        &entity.label,
+                        &entity.element_type,
+                        entity.implementation_status,
+                        &entity.markdown,
+                    )
+                })
                 .collect::<Vec<_>>(),
             &relations,
             &contract_outputs,
@@ -1737,7 +2043,7 @@ impl GraphSnapshot {
         let eligible: Vec<_> = self
             .entities
             .values()
-            .filter(|e| e.development_scope_eligible)
+            .filter(|e| e.development_scope_eligible && self.is_occurrence_candidate(e))
             .cloned()
             .collect();
         if eligible.is_empty() {
@@ -1766,6 +2072,11 @@ impl GraphSnapshot {
                 .collect()
         } else {
             let tokens = tokenize(language);
+            let plan_ranks = self
+                .resolve_plan_intent(language, self.limits.max_results)?
+                .into_iter()
+                .map(|candidate| (candidate.entity.id, candidate.score as f64 / 2000.0))
+                .collect::<HashMap<_, _>>();
             let semantic: HashMap<String, f64> = self
                 .search(language, None, &[], None, 0, self.limits.max_results)?
                 .into_iter()
@@ -1792,7 +2103,9 @@ impl GraphSnapshot {
                     let hybrid = semantic.get(&e.id).copied().unwrap_or(0.0);
                     // Grafeo's hybrid score is an RRF-style ranking signal rather than a
                     // probability, so use it as a bounded boost instead of rescaling exact terms.
-                    let score = (lexical + hybrid.clamp(0.0, 1.0) * 0.25).min(1.0);
+                    let score = (lexical + hybrid.clamp(0.0, 1.0) * 0.25)
+                        .max(plan_ranks.get(&e.id).copied().unwrap_or(0.0))
+                        .min(1.0);
                     ScopeCandidate {
                         root: e.clone(),
                         score,
@@ -1829,21 +2142,9 @@ impl GraphSnapshot {
         let mut authorized = Vec::new();
         let mut context = Vec::new();
         if let Some(root) = &selected {
-            authorized.push(root.clone());
-            for n in self.neighbors(
-                &root.id,
-                self.limits.max_hops,
-                &[],
-                "both",
-                &[],
-                self.limits.max_results,
-            )? {
-                if n.entity.development_scope_eligible {
-                    authorized.push(n.entity)
-                } else {
-                    context.push(n.entity)
-                }
-            }
+            let scope = self.plan_scope(&root.id)?;
+            authorized = scope.targets;
+            context = scope.context_only;
             authorized.sort_by(|a, b| a.id.cmp(&b.id));
             authorized.dedup_by(|a, b| a.id == b.id);
         }
@@ -2016,8 +2317,8 @@ fn collect_artifact_vectors(
             return;
         }
     }
-    for artifact in &envelope.chunks {
-        vectors.insert(artifact.id.clone(), artifact.vector.clone());
+    for (chunk, artifact) in owner_chunks.iter().zip(&envelope.chunks) {
+        vectors.insert(chunk.id.clone(), artifact.vector.clone());
     }
     accepted.push(envelope);
 }
@@ -2085,6 +2386,107 @@ pub fn derive_embedding_envelope(
     validate_envelope_shape(&envelope)?;
     Ok(envelope)
 }
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NameArtifact {
+    schema: String,
+    embedding: EmbeddingEnvelope,
+}
+
+pub fn name_embedding_input(entity: &GraphEntity) -> Option<String> {
+    let text = entity
+        .name
+        .as_deref()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or(&entity.label)
+        .trim();
+    (!text.is_empty()).then(|| format!("{text}\nPackage/process: {}", entity.owner_name))
+}
+
+fn name_artifact_path(project: &Path, owner: &str) -> Result<PathBuf> {
+    let relative = PathBuf::from(".ss/embeddings/names")
+        .join(format!("{}.json", short_hash(owner.as_bytes(), 64)));
+    // Check existing ancestors too: derived data must not escape through symlinks.
+    let mut ancestor = project.join(&relative);
+    while !ancestor.exists() {
+        if !ancestor.pop() {
+            break;
+        }
+    }
+    if !ancestor
+        .canonicalize()?
+        .starts_with(project.canonicalize()?)
+    {
+        return Err(Error::Message("name artifact escapes project".into()));
+    }
+    Ok(project.join(relative))
+}
+
+/// Derive outside graph publication; the runtime rechecks durable inputs under its write lock.
+pub fn pending_name_embeddings(snapshot: &GraphSnapshot) -> Vec<(String, String)> {
+    snapshot
+        .entities
+        .values()
+        .filter_map(|entity| {
+            let input = name_embedding_input(entity)?;
+            let current = snapshot
+                .chunks
+                .values()
+                .filter(|c| c.owner_id == entity.id && c.document_role == "name")
+                .all(|c| snapshot.imported_vectors.contains(&c.id));
+            (!current).then(|| (entity.id.clone(), input))
+        })
+        .collect()
+}
+
+pub async fn publish_name_embedding(
+    project: &Path,
+    owner: &str,
+    envelope: &EmbeddingEnvelope,
+) -> Result<()> {
+    validate_envelope_shape(envelope)?;
+    if envelope.owner != owner {
+        return Err(Error::Message("name embedding owner mismatch".into()));
+    }
+    let path = name_artifact_path(project, owner)?;
+    tokio::fs::create_dir_all(path.parent().unwrap()).await?;
+    let bytes = serde_json::to_vec(&NameArtifact {
+        schema: "ssw.name-embedding/v1".into(),
+        embedding: envelope.clone(),
+    })
+    .map_err(|error| Error::Message(error.to_string()))?;
+    crate::atomic_write(&path, &bytes).await
+}
+
+pub async fn backfill_name_embeddings(project: &Path, options: LoadOptions) -> Result<usize> {
+    let snapshot = load_schematic_graph(project, options.clone())?;
+    let pending = pending_name_embeddings(&snapshot);
+    let mut count = 0;
+    for (owner, input) in pending {
+        let task_project = project.to_path_buf();
+        let task_owner = owner.clone();
+        let task_input = input.clone();
+        let task_options = options.clone();
+        let envelope = tokio::task::spawn_blocking(move || {
+            derive_embedding_envelope(&task_project, &task_owner, &task_input, &task_options)
+        })
+        .await
+        .map_err(|error| Error::Message(error.to_string()))??;
+        let latest = load_schematic_graph(project, options.clone())?;
+        if latest
+            .entities
+            .get(&owner)
+            .and_then(name_embedding_input)
+            .as_deref()
+            == Some(&input)
+        {
+            publish_name_embedding(project, &owner, &envelope).await?;
+            count += 1;
+        }
+    }
+    Ok(count)
+}
+
 fn graph_error(error: impl std::fmt::Display) -> Error {
     Error::Message(format!("Grafeo: {error}"))
 }
@@ -2176,6 +2578,7 @@ fn parse_diagram(xml: &str, path: &Path) -> Result<ParsedDiagram> {
             _ => {}
         }
     }
+    let resolved_owner = owner.clone().unwrap_or_else(|| owner_from_path(path));
     let lookup: HashMap<_, _> = raw.iter().map(|e| (e.id.clone(), e.clone())).collect();
     for element in &mut raw {
         if let Some(reference) = &element.definition_ref
@@ -2195,14 +2598,48 @@ fn parse_diagram(xml: &str, path: &Path) -> Result<ParsedDiagram> {
             };
         }
         let normalized_type = element.element_type.to_ascii_lowercase();
-        let reusable = normalized_type.ends_with("processtask")
+        let package = normalized_type.ends_with("casetask");
+        let reusable = package
+            || normalized_type.ends_with("processtask")
             || normalized_type.ends_with("callactivity")
-            || normalized_type.ends_with("subprocess");
-        if reusable && element.composition.is_none() {
-            element.composition = element
-                .name
-                .clone()
-                .map(|v| v.split('#').next().unwrap_or(&v).to_string());
+            || (normalized_type.ends_with("subprocess")
+                && !lookup
+                    .values()
+                    .any(|child| child.parent.as_deref() == Some(&element.id)));
+        if reusable {
+            if let Some(name) = element
+                .composition
+                .as_ref()
+                .or(element.name.as_ref())
+                .cloned()
+            {
+                let name = name.split('#').next().unwrap_or(&name);
+                let qualified = if package || name.contains('.') {
+                    name.to_string()
+                } else {
+                    format!("{resolved_owner}.{name}")
+                };
+                if package {
+                    crate::validate_package_name(&qualified)?;
+                } else {
+                    crate::composition_folder_for_name(&qualified)?;
+                }
+                element.composition = Some(qualified.clone());
+                element.name = Some(qualified);
+            }
+        } else if let Some(name) = &element.name
+            && !name.contains('#')
+        {
+            element.name = Some(format!("{resolved_owner}#{name}"));
+        }
+    }
+    let referenced_definitions = raw
+        .iter()
+        .filter_map(|e| e.definition_ref.clone())
+        .collect::<BTreeSet<_>>();
+    for element in &mut raw {
+        if referenced_definitions.contains(&element.id) {
+            element.composition = None;
         }
     }
     let owner = owner.unwrap_or_else(|| owner_from_path(path));
@@ -2493,9 +2930,250 @@ fn tokenize(text: &str) -> BTreeSet<String> {
 }
 
 #[cfg(test)]
+pub(crate) fn hierarchical_fixture() -> tempfile::TempDir {
+    let project = tempfile::tempdir().unwrap();
+    let write = |path: &str, content: &str| {
+        let path = project.path().join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
+    };
+    write(".ss/project-id", "hierarchy-project");
+    write(
+        "schematics/main.cmmn",
+        r#"<cmmn:definitions xmlns:cmmn="x" xmlns:ssw="y" id="Root" ssw:packageName="cybling"><cmmn:caseTask id="StorageDef" ssw:architecturalName="cybling.storage"/><cmmn:planItem id="Storage" definitionRef="StorageDef"/><cmmn:caseTask id="Other" ssw:architecturalName="cybling.other"/></cmmn:definitions>"#,
+    );
+    write(
+        "schematics/cybling/storage/main.cmmn",
+        r#"<cmmn:definitions xmlns:cmmn="x" xmlns:ssw="y" id="StorageDiagram" ssw:packageName="cybling.storage"><cmmn:processTask id="MarketdDef" name="marketd service" ssw:architecturalName="Marketd"/><cmmn:planItem id="Marketd" definitionRef="MarketdDef" ssw:implementationStatus="new"/></cmmn:definitions>"#,
+    );
+    write(
+        "schematics/cybling/other/main.cmmn",
+        r#"<cmmn:definitions xmlns:cmmn="x" xmlns:ssw="y" id="OtherDiagram" ssw:packageName="cybling.other"><cmmn:task id="OtherMarketd" name="marketd service" ssw:implementationStatus="new"/></cmmn:definitions>"#,
+    );
+    write(
+        "schematics/cybling/storage/Marketd/main.bpmn",
+        r#"<bpmn:definitions xmlns:bpmn="x" xmlns:ssw="y" id="MarketdDiagram" ssw:processName="cybling.storage.Marketd"><bpmn:process id="Process"><bpmn:callActivity id="Call" ssw:architecturalName="cybling.storage.Index" ssw:implementationStatus="new"/><bpmn:callActivity id="Call2" ssw:architecturalName="cybling.storage.Index"/><bpmn:subProcess id="Inline" ssw:architecturalName="inline"><bpmn:task id="InlineChild" name="inline work"/></bpmn:subProcess></bpmn:process></bpmn:definitions>"#,
+    );
+    write(
+        "schematics/cybling/storage/Index/main.bpmn",
+        r#"<bpmn:definitions xmlns:bpmn="x" xmlns:ssw="y" id="IndexDiagram" ssw:processName="cybling.storage.Index"><bpmn:process id="IndexProcess"><bpmn:task id="IndexWork" name="Index stored market data" ssw:implementationStatus="modify"/><bpmn:task id="Locked" name="external dependency" ssw:implementationStatus="locked"/><bpmn:callActivity id="Cycle" calledElement="cybling.storage.Marketd"/></bpmn:process></bpmn:definitions>"#,
+    );
+    project
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use tempfile::tempdir;
+    #[test]
+    fn nested_packages_references_and_marketd_scope_are_connected() {
+        let project = hierarchical_fixture();
+        let graph =
+            load_schematic_graph(project.path(), LoadOptions::deterministic_test()).unwrap();
+        assert_eq!(graph.summary.diagrams, 5);
+        let candidates = graph
+            .resolve_plan_intent(
+                "plan the implementation of the marketd service in the cybling.storage package",
+                8,
+            )
+            .unwrap();
+        assert_eq!(candidates[0].entity.source_id.as_deref(), Some("Marketd"));
+        assert!(
+            candidates[0].score > candidates[1].score + 100,
+            "{candidates:#?}"
+        );
+        assert!(candidates[0].breadcrumb.contains("cybling.storage"));
+        let root = &candidates[0].entity;
+        let resolved = graph
+            .resolve_scope(
+                "plan the implementation of the marketd service in the cybling.storage package",
+                None,
+                8,
+            )
+            .unwrap();
+        assert_eq!(resolved.selected_root.unwrap().id, root.id);
+        let scope = graph.plan_scope(&root.id).unwrap();
+        assert!(
+            scope
+                .targets
+                .iter()
+                .any(|e| e.source_id.as_deref() == Some("IndexWork"))
+        );
+        assert!(
+            !scope
+                .targets
+                .iter()
+                .any(|e| e.source_id.as_deref() == Some("OtherMarketd"))
+        );
+        assert!(
+            scope
+                .context_only
+                .iter()
+                .any(|e| e.source_id.as_deref() == Some("Locked"))
+        );
+        assert_eq!(
+            scope
+                .targets
+                .iter()
+                .filter(|e| e.source_id.as_deref() == Some("IndexWork"))
+                .count(),
+            1
+        );
+        let inline = graph
+            .get_entity(None, Some("cybling.storage.Marketd"), Some("Inline"), None)
+            .unwrap();
+        assert!(
+            inline
+                .relations
+                .iter()
+                .all(|r| r.source != inline.entity.id || r.relation_type != "REFERENCES")
+        );
+        let canonical = graph
+            .neighbors(&root.id, 1, &["REFERENCES".into()], "outgoing", &[], 50)
+            .unwrap();
+        let legacy = graph
+            .neighbors(&root.id, 1, &["COMPOSES_TO".into()], "outgoing", &[], 50)
+            .unwrap();
+        assert_eq!(canonical.len(), 1);
+        assert_eq!(canonical[0].entity.id, legacy[0].entity.id);
+        let index_id = graph
+            .entities
+            .values()
+            .find(|e| e.kind == EntityKind::Diagram && e.owner_name == "cybling.storage.Index")
+            .unwrap()
+            .id
+            .clone();
+        let index = graph.get_entity(Some(&index_id), None, None, None).unwrap();
+        assert!(graph.breadcrumbs(&index.entity.id, 8).0.len() >= 2);
+    }
+
+    #[test]
+    fn package_containment_cycles_reject_candidate_snapshot() {
+        let project = hierarchical_fixture();
+        let source = project.path().join("schematics/cybling/other/main.cmmn");
+        let xml = fs::read_to_string(&source).unwrap().replace("</cmmn:definitions>", "<cmmn:caseTask id=\"Back\" ssw:architecturalName=\"cybling.storage\"/></cmmn:definitions>");
+        fs::write(&source, xml).unwrap();
+        let source = project.path().join("schematics/cybling/storage/main.cmmn");
+        let xml = fs::read_to_string(&source).unwrap().replace("</cmmn:definitions>", "<cmmn:caseTask id=\"Forward\" ssw:architecturalName=\"cybling.other\"/></cmmn:definitions>");
+        fs::write(&source, xml).unwrap();
+        assert!(
+            load_schematic_graph(project.path(), LoadOptions::deterministic_test())
+                .unwrap_err()
+                .to_string()
+                .contains("containment cycle")
+        );
+    }
+
+    #[tokio::test]
+    async fn name_vectors_are_independent_current_and_confined() {
+        let project = hierarchical_fixture();
+        let options = LoadOptions::deterministic_test();
+        let initial = load_schematic_graph(project.path(), options.clone()).unwrap();
+        let revision = initial.summary.revision.clone();
+        assert_eq!(
+            initial.summary.name_vector_readiness,
+            VectorReadiness::Pending
+        );
+        for (owner, input) in pending_name_embeddings(&initial) {
+            let envelope =
+                derive_embedding_envelope(project.path(), &owner, &input, &options).unwrap();
+            publish_name_embedding(project.path(), &owner, &envelope)
+                .await
+                .unwrap();
+        }
+        let current = refresh_schematic_graph(project.path(), options.clone(), &initial).unwrap();
+        assert_eq!(current.summary.revision, revision);
+        assert_eq!(
+            current.summary.name_vector_readiness,
+            VectorReadiness::Current,
+            "{:?}",
+            current.summary.diagnostics
+        );
+        assert_eq!(
+            current.summary.description_vector_readiness,
+            VectorReadiness::NotApplicable
+        );
+        assert!(pending_name_embeddings(&current).is_empty());
+        let results = current
+            .search("market data indexing", None, &[], None, 0, 50)
+            .unwrap();
+        assert!(!results.is_empty());
+        assert!(
+            results
+                .iter()
+                .all(|r| r.chunk.as_ref().unwrap().document_role == "name")
+        );
+        assert!(
+            results
+                .iter()
+                .all(|r| r.citation.as_ref().unwrap().document.is_none())
+        );
+        let owner = current
+            .entities
+            .values()
+            .find(|e| e.source_id.as_deref() == Some("IndexWork"))
+            .unwrap();
+        let path = name_artifact_path(project.path(), &owner.id).unwrap();
+        let mut artifact: NameArtifact = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        artifact.embedding.owner = "wrong-owner".into();
+        fs::write(&path, serde_json::to_vec(&artifact).unwrap()).unwrap();
+        let stale = load_schematic_graph(project.path(), options.clone()).unwrap();
+        assert!(
+            pending_name_embeddings(&stale)
+                .iter()
+                .any(|(id, _)| id == &owner.id)
+        );
+        let source = project
+            .path()
+            .join("schematics/cybling/storage/Index/main.bpmn");
+        let xml = fs::read_to_string(&source)
+            .unwrap()
+            .replace("Index stored market data", "Store prices");
+        fs::write(&source, xml).unwrap();
+        let renamed = load_schematic_graph(project.path(), options.clone()).unwrap();
+        let incremental =
+            refresh_schematic_graph(project.path(), options.clone(), &current).unwrap();
+        assert_eq!(renamed.summary.revision, incremental.summary.revision);
+        assert_eq!(
+            renamed.summary.embedding_revision,
+            incremental.summary.embedding_revision
+        );
+        assert_eq!(
+            serde_json::to_value(&renamed.relations).unwrap(),
+            serde_json::to_value(&incremental.relations).unwrap()
+        );
+        let root_source = project.path().join("schematics/main.cmmn");
+        let root_xml = fs::read_to_string(&root_source)
+            .unwrap()
+            .replace("cybling.storage", "cybling.other");
+        fs::write(&root_source, root_xml).unwrap();
+        let retargeted =
+            refresh_schematic_graph(project.path(), options.clone(), &renamed).unwrap();
+        let complete = load_schematic_graph(project.path(), options).unwrap();
+        assert_eq!(retargeted.summary.revision, complete.summary.revision);
+        assert_eq!(
+            serde_json::to_value(&retargeted.relations).unwrap(),
+            serde_json::to_value(&complete.relations).unwrap()
+        );
+        assert!(
+            !retargeted
+                .entities
+                .values()
+                .any(|e| e.source_id.as_deref() == Some("IndexWork"))
+        );
+        assert!(
+            pending_name_embeddings(&renamed)
+                .iter()
+                .any(|(id, _)| id == &owner.id)
+        );
+        assert!(
+            !project
+                .path()
+                .join("schematics/cybling/storage/Index/docs/IndexWork.md")
+                .exists()
+        );
+    }
+
     #[test]
     fn chunks_are_stable_and_bounded() {
         let v = chunk_markdown("# A\n\nhello world\n\n## B\nmore text", 12, 2);
@@ -2629,7 +3307,7 @@ mod tests {
             graph
                 .relations
                 .iter()
-                .any(|r| r.relation_type == "COMPOSES_TO")
+                .any(|r| r.relation_type == "REFERENCES")
         );
         let (root, processes) = graph.design_targets().unwrap();
         assert_eq!(root.diagram_path.as_deref(), Some("main.cmmn"));
@@ -2841,7 +3519,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_malformed_but_skips_stale_references() {
+    fn rejects_malformed_but_preserves_uncreated_composition_nodes() {
         let malformed = project_with_root("<definitions>");
         assert!(
             load_schematic_graph(malformed.path(), LoadOptions::deterministic_test())
@@ -2854,12 +3532,12 @@ mod tests {
         );
         let graph =
             load_schematic_graph(missing.path(), LoadOptions::deterministic_test()).unwrap();
-        assert_eq!(graph.summary.entities, 1);
+        assert_eq!(graph.summary.entities, 2);
         assert!(graph.summary.diagnostics.iter().any(|diagnostic| {
             diagnostic.level == "warning"
                 && diagnostic
                     .message
-                    .contains("referenced composition acme.Missing does not exist")
+                    .contains("unresolved referenced composition acme.Missing")
         }));
         let endpoint = project_with_root(
             r#"<cmmn:definitions xmlns:cmmn="x" id="D"><cmmn:task id="Keep"/><cmmn:association id="A" sourceRef="Absent" targetRef="Keep"/></cmmn:definitions>"#,
@@ -2927,7 +3605,15 @@ mod tests {
         let graph = load_schematic_graph(project.path(), options).unwrap();
         assert!(graph.summary.vector_ready);
         assert_eq!(graph.summary.retrieval_mode, "hybrid");
-        assert_eq!(graph.summary.vector_readiness, VectorReadiness::Current);
+        assert_eq!(graph.summary.vector_readiness, VectorReadiness::Pending);
+        assert_eq!(
+            graph.summary.description_vector_readiness,
+            VectorReadiness::Current
+        );
+        assert_eq!(
+            graph.summary.name_vector_readiness,
+            VectorReadiness::Pending
+        );
         assert_ne!(graph.summary.embedding_revision, embedding_revision(&[]));
         assert_eq!(fs::read(diagram_path).unwrap(), diagram_before);
     }

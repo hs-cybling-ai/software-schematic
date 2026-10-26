@@ -2,6 +2,7 @@ import BpmnModeler from 'bpmn-js/lib/Modeler';
 import sswBpmnModdle from './ssw-moddle.json';
 import sswCmmnModdle from './ssw-cmmn-moddle.json';
 import { architecturalName, DIAGRAM_PACKAGE_ATTRIBUTE, diagramKind, implementationStatus, normalizeNodeStatus, packageNameForCmmnPath, resolveBpmnElementName, validatePackageName } from './core.js';
+import assistantCapabilities from './assistant-capabilities.json';
 
 export type DiagramKind = 'bpmn' | 'cmmn';
 
@@ -18,7 +19,7 @@ export interface DiagramAdapter {
   isSelectable(element: any): boolean;
   isStatusEligible(element: any): boolean;
   isComposable(element: any): boolean;
-  diagramName(path: string): string | null;
+  diagramName(path: string, element?: any): string | null;
   elementName(element: any): string;
   elementStatus(element: any): string;
   updateId(element: any, id: string): void;
@@ -26,6 +27,7 @@ export interface DiagramAdapter {
   updateName(element: any, name: string): void;
   updateStatus(element: any, status: string): void;
   normalizedElements(statuses: Map<string, string>): { nodes: any[]; flows: any[] };
+  assistantCapabilities(): any;
 }
 
 function commonType(element: any): string {
@@ -42,6 +44,16 @@ function cmmnDefinition(element: any): any {
   return business?.$type === 'cmmn:PlanItem' ? business.definitionRef : business;
 }
 
+export function cmmnIsInlineCase(element: any): boolean {
+  const business = cmmnSemantic(element);
+  return business?.$type === 'cmmn:CasePlanModel'
+    || (business?.$type === 'cmmn:Stage' && business?.$parent?.$type === 'cmmn:Case');
+}
+
+export function cmmnIsComposable(element: any): boolean {
+  return !cmmnIsInlineCase(element) && ['cmmn:ProcessTask', 'cmmn:CaseTask'].includes(cmmnDefinition(element)?.$type);
+}
+
 export function cmmnLabelFor(element: any): string {
   return cmmnSemantic(element)?.name || cmmnDefinition(element)?.name || '';
 }
@@ -53,10 +65,21 @@ export function updateCmmnProperties(modeler: any, element: any, properties: Rec
   else modeling.updateProperties(element, properties);
 }
 
-function cmmnPackageName(modeler: any, diagramPath: string): string {
+export function cmmnPackageForElement(modeler: any, diagramPath: string, element?: any): string {
+  let business = cmmnSemantic(element);
+  while (business) {
+    if (business.$type === 'cmmn:Case' || cmmnIsInlineCase(business)) {
+      const declared = architecturalName(business) || architecturalName(business.casePlanModel);
+      if (declared) return validatePackageName(declared);
+    }
+    business = business.$parent;
+  }
   const definitions = modeler.getDefinitions?.();
   const declared = definitions?.[DIAGRAM_PACKAGE_ATTRIBUTE] || definitions?.$attrs?.['ssw:packageName'];
-  return declared ? validatePackageName(declared) : packageNameForCmmnPath(diagramPath);
+  if (declared) return validatePackageName(declared);
+  const casePackage = architecturalName(definitions?.cases?.[0]?.casePlanModel) || architecturalName(definitions?.cases?.[0]);
+  if (casePackage) return validatePackageName(casePackage);
+  return diagramPath === 'main.cmmn' ? '' : packageNameForCmmnPath(diagramPath);
 }
 
 function callbackImport(modeler: any, xml: string): Promise<{ warnings: any[] }> {
@@ -123,6 +146,7 @@ export async function createDiagramAdapter(path: string, container: HTMLElement,
       },
       updateStatus: (element, status) => modeler.get('modeling').updateProperties(element, { implementationStatus: normalizeNodeStatus(status) === 'open' ? undefined : normalizeNodeStatus(status) }),
       normalizedElements: (statuses) => normalized(modeler, statuses, kind),
+      assistantCapabilities: () => assistantCapabilities,
     };
   }
 
@@ -139,14 +163,14 @@ export async function createDiagramAdapter(path: string, container: HTMLElement,
     importXML: (xml) => callbackImport(modeler, xml),
     saveXML: (options = { format: true }) => callbackSave(modeler, options),
     destroy: () => modeler.destroy(),
-    businessType: (element) => cmmnDefinition(element)?.$type || commonType(element),
+    businessType: (element) => cmmnIsInlineCase(element) ? 'cmmn:CasePlanModel' : cmmnDefinition(element)?.$type || commonType(element),
     displayType: (element) => (cmmnDefinition(element)?.$type || commonType(element)).replace('cmmn:', '') || 'Diagram',
     elementId: (element) => element?.businessObject?.id || element?.id || '',
     elementLabel: cmmnLabelFor,
     isSelectable: (element) => Boolean(commonType(element) && !element?.labelTarget),
     isStatusEligible: (element) => Boolean(element && !element.labelTarget && commonType(element) && !['cmmn:Definitions', 'cmmn:Case', 'cmmn:CasePlanModel'].includes(commonType(element))),
-    isComposable: (element) => cmmnDefinition(element)?.$type === 'cmmn:ProcessTask',
-    diagramName: (diagramPath) => cmmnPackageName(modeler, diagramPath),
+    isComposable: cmmnIsComposable,
+    diagramName: (diagramPath, element) => cmmnPackageForElement(modeler, diagramPath, element),
     elementName: (element) => architecturalName(cmmnSemantic(element)) || architecturalName(cmmnDefinition(element)),
     elementStatus: (element) => implementationStatus(cmmnSemantic(element)),
     updateId: (element, id) => modeler.get('modeling').updateProperties(element, { id }),
@@ -154,6 +178,7 @@ export async function createDiagramAdapter(path: string, container: HTMLElement,
     updateName: (element, name) => updateCmmnProperties(modeler, element, { architecturalName: name }),
     updateStatus: (element, status) => updateCmmnProperties(modeler, element, { implementationStatus: normalizeNodeStatus(status) === 'open' ? undefined : normalizeNodeStatus(status) }),
     normalizedElements: (statuses) => normalized(modeler, statuses, kind),
+    assistantCapabilities: () => ({ version: assistantCapabilities.version, digest: assistantCapabilities.digest, operations: Object.fromEntries(Object.entries(assistantCapabilities.operations).filter(([, capability]: any) => capability.diagrams.includes('cmmn'))) }),
   };
 }
 

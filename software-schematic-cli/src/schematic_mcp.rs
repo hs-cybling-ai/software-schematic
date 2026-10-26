@@ -322,6 +322,10 @@ pub struct SchematicMcp {
     options: LoadOptions,
     refresh: Arc<RefreshCoordinator>,
     workflow: Arc<RwLock<Option<Arc<dyn WorkflowBackend>>>>,
+    name_embedding_jobs: Arc<Mutex<std::collections::BTreeSet<String>>>,
+    name_embedding_slots: Arc<tokio::sync::Semaphore>,
+    name_source_write_lock: Arc<std::sync::RwLock<Arc<Mutex<()>>>>,
+    name_embedding_failures: Arc<Mutex<std::collections::BTreeMap<String, String>>>,
 }
 
 impl SchematicMcp {
@@ -340,6 +344,10 @@ impl SchematicMcp {
             .cloned()
             .collect();
         Ok(Self {
+            name_source_write_lock: Arc::new(std::sync::RwLock::new(Arc::new(Mutex::new(())))),
+            name_embedding_slots: Arc::new(tokio::sync::Semaphore::new(1)),
+            name_embedding_failures: Arc::new(Mutex::new(std::collections::BTreeMap::new())),
+            name_embedding_jobs: Arc::new(Mutex::new(std::collections::BTreeSet::new())),
             tool_router: Self::tool_router(),
             state: Arc::new(RwLock::new(snapshot)),
             project,
@@ -368,6 +376,112 @@ impl SchematicMcp {
         })
     }
 
+    pub fn attach_document_write_lock(&self, lock: Arc<Mutex<()>>) {
+        *self
+            .name_source_write_lock
+            .write()
+            .expect("document lock registry poisoned") = lock;
+    }
+
+    pub fn schedule_name_embeddings(&self) {
+        let server = self.clone();
+        tokio::spawn(async move {
+            let Ok(_permit) = server.name_embedding_slots.clone().acquire_owned().await else {
+                return;
+            };
+            let snapshot = server.state.read().await.clone();
+            for (owner, input) in crate::schematic_graph::pending_name_embeddings(&snapshot) {
+                // Coalesce the same durable owner/input; a newer input gets its own job.
+                let key = format!("{owner}|{}", crate::embedding_document::body_hash(&input));
+                server
+                    .name_embedding_jobs
+                    .lock()
+                    .await
+                    .retain(|prior| !prior.starts_with(&format!("{owner}|")) || prior == &key);
+                if !server.name_embedding_jobs.lock().await.insert(key.clone()) {
+                    continue;
+                }
+                let project = server.project.clone();
+                let options = server.options.clone();
+                let job_owner = owner.clone();
+                let job_input = input.clone();
+                let derived = tokio::task::spawn_blocking(move || {
+                    crate::schematic_graph::derive_embedding_envelope(
+                        &project, &job_owner, &job_input, &options,
+                    )
+                })
+                .await;
+                match &derived {
+                    Ok(Err(error)) => {
+                        server
+                            .name_embedding_failures
+                            .lock()
+                            .await
+                            .insert(owner.clone(), error.to_string());
+                    }
+                    Err(error) => {
+                        server
+                            .name_embedding_failures
+                            .lock()
+                            .await
+                            .insert(owner.clone(), error.to_string());
+                    }
+                    _ => {
+                        server.name_embedding_failures.lock().await.remove(&owner);
+                    }
+                }
+                if let Ok(Ok(envelope)) = derived {
+                    let source_lock = server
+                        .name_source_write_lock
+                        .read()
+                        .expect("document lock registry poisoned")
+                        .clone();
+                    let _source_guard = source_lock.lock_owned().await;
+                    // Read durable sources, rather than relying on a potentially older published snapshot.
+                    let project = server.project.clone();
+                    let options = server.options.clone();
+                    let latest =
+                        tokio::task::spawn_blocking(move || load_schematic_graph(project, options))
+                            .await;
+                    if let Ok(Ok(latest)) = latest
+                        && latest
+                            .entities
+                            .get(&owner)
+                            .and_then(crate::schematic_graph::name_embedding_input)
+                            .as_deref()
+                            == Some(&input)
+                    {
+                        match crate::schematic_graph::publish_name_embedding(
+                            &server.project,
+                            &owner,
+                            &envelope,
+                        )
+                        .await
+                        {
+                            Ok(()) => {
+                                server.name_embedding_jobs.lock().await.remove(&key);
+                                server
+                                    .notify_document_changed(
+                                        "main.cmmn",
+                                        DocumentChangeKind::Replaced,
+                                    )
+                                    .await;
+                            }
+                            Err(error) => {
+                                server
+                                    .name_embedding_failures
+                                    .lock()
+                                    .await
+                                    .insert(owner.clone(), error.to_string());
+                            }
+                        }
+                    }
+                }
+                // Keep the key until input changes to avoid retry loops on unavailable models.
+            }
+        });
+    }
+
     pub async fn attach_workflow(&self, backend: Arc<dyn WorkflowBackend>) {
         *self.workflow.write().await = Some(backend);
     }
@@ -380,7 +494,27 @@ impl SchematicMcp {
             .ok_or_else(|| "proposal workflow is unavailable outside the project daemon".into())
     }
     pub async fn summary(&self) -> SnapshotSummary {
-        self.state.read().await.summary.clone()
+        let snapshot = self.state.read().await.clone();
+        let mut summary = snapshot.summary.clone();
+        for (owner, message) in self.name_embedding_failures.lock().await.iter() {
+            if snapshot.entities.contains_key(owner)
+                && crate::schematic_graph::pending_name_embeddings(&snapshot)
+                    .iter()
+                    .any(|(id, _)| id == owner)
+            {
+                summary.name_vector_readiness = crate::schematic_graph::VectorReadiness::Degraded;
+                summary.vector_readiness = crate::schematic_graph::VectorReadiness::Degraded;
+                summary
+                    .diagnostics
+                    .push(crate::schematic_graph::Diagnostic {
+                        code: crate::schematic_graph::DiagnosticCode::NameEmbeddingDerivationFailed,
+                        level: "warning".into(),
+                        message: format!("name vector for {owner}: {message}"),
+                        source: None,
+                    });
+            }
+        }
+        summary
     }
 
     pub async fn resolve_plan_selection(
@@ -655,6 +789,7 @@ impl SchematicMcp {
                     processed_paths: affected_paths.clone(),
                 };
                 *self.state.write().await = Arc::new(replacement);
+                self.schedule_name_embeddings();
                 GraphRefreshOutcome {
                     status,
                     notification_id,
@@ -944,8 +1079,10 @@ impl SchematicMcp {
                 .find(|candidate| candidate.entity.id == scope_ref)
         } else {
             match candidates.as_slice() {
-                [candidate] => Some(candidate),
-                [first, second, ..] if first.score > second.score + 100 => Some(first),
+                [candidate] if candidate.score >= 100 => Some(candidate),
+                [first, second, ..] if first.score >= 100 && first.score > second.score + 100 => {
+                    Some(first)
+                }
                 _ => None,
             }
         };
@@ -1247,7 +1384,7 @@ impl SchematicMcp {
         description = "Return and verify the project identity, root schematic, snapshot revision, model, counts, and diagnostics. Call this before other Software Schematic tools."
     )]
     async fn get_project_model(&self) -> Json<SnapshotSummary> {
-        Json(self.state.read().await.summary.clone())
+        Json(self.summary().await)
     }
 
     #[tool(
@@ -1286,7 +1423,7 @@ impl SchematicMcp {
     }
 
     #[tool(
-        description = "Traverse a bounded compiled schematic neighborhood from a universal entity URN."
+        description = "Traverse a bounded compiled schematic neighborhood from a universal entity URN. CONTAINS is downward ownership; REFERENCES links exploded processes. COMPOSES_TO remains accepted as a REFERENCES filter alias."
     )]
     async fn get_neighbors(
         &self,
@@ -1423,6 +1560,7 @@ mod tests {
         project_runtime::{BrowserLauncher, ProjectRuntime},
     };
     use std::fs;
+    use std::time::Duration;
     use tempfile::tempdir;
 
     #[derive(Default)]
@@ -1466,6 +1604,110 @@ mod tests {
         )
         .unwrap();
         directory
+    }
+
+    #[tokio::test]
+    async fn name_publication_rechecks_latest_durable_owner() {
+        let project = crate::schematic_graph::hierarchical_fixture();
+        let server = SchematicMcp::load(project.path(), LoadOptions::deterministic_test()).unwrap();
+        let source_lock = Arc::new(Mutex::new(()));
+        server.attach_document_write_lock(source_lock.clone());
+        let guard = source_lock.lock().await;
+        server.schedule_name_embeddings();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if !server.name_embedding_jobs.lock().await.is_empty() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        let source = project.path().join("schematics/main.cmmn");
+        let xml = fs::read_to_string(&source)
+            .unwrap()
+            .replace("cybling.other", "cybling.missing");
+        fs::write(source, xml).unwrap();
+        drop(guard);
+        server
+            .notify_document_changed("main.cmmn", DocumentChangeKind::Replaced)
+            .await;
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let snapshot = server.state.read().await.clone();
+                if snapshot.summary.name_vector_readiness
+                    == crate::schematic_graph::VectorReadiness::Current
+                    && snapshot
+                        .entities
+                        .values()
+                        .any(|e| e.name.as_deref() == Some("cybling.missing"))
+                {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        for entry in fs::read_dir(project.path().join(".ss/embeddings/names")).unwrap() {
+            let artifact: serde_json::Value =
+                serde_json::from_slice(&fs::read(entry.unwrap().path()).unwrap()).unwrap();
+            let owner = artifact["embedding"]["owner"].as_str().unwrap();
+            if owner.ends_with("cybling#Other") {
+                assert_eq!(
+                    artifact["embedding"]["bodyHash"],
+                    crate::embedding_document::body_hash(
+                        "cybling.missing\nPackage/process: cybling"
+                    )
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn runtime_backfills_name_vectors_and_surfaces_failure() {
+        let project = crate::schematic_graph::hierarchical_fixture();
+        let server = SchematicMcp::load(project.path(), LoadOptions::deterministic_test()).unwrap();
+        let source = server.summary().await.revision;
+        server.schedule_name_embeddings();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                if server.summary().await.name_vector_readiness
+                    == crate::schematic_graph::VectorReadiness::Current
+                {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(server.summary().await.revision, source);
+        assert_eq!(
+            server.get_project_model().await.0.name_vector_readiness,
+            crate::schematic_graph::VectorReadiness::Current
+        );
+        let failed_project = crate::schematic_graph::hierarchical_fixture();
+        let mut options = LoadOptions::deterministic_test();
+        options.embedding = crate::schematic_graph::EmbeddingProfile::FailingTest;
+        let failed = SchematicMcp::load(failed_project.path(), options).unwrap();
+        failed.schedule_name_embeddings();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if failed.get_project_model().await.0.name_vector_readiness
+                    == crate::schematic_graph::VectorReadiness::Degraded
+                {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(failed.get_project_model().await.0.diagnostics.iter().any(
+            |d| d.code == crate::schematic_graph::DiagnosticCode::NameEmbeddingDerivationFailed
+        ));
     }
 
     #[tokio::test]
@@ -1683,7 +1925,7 @@ mod tests {
                 interview_id: "design".into(),
                 project_id: "mcp-fixture".into(),
                 origin: "codex".into(),
-                operation_registry_version: "2.0".into(),
+                operation_registry_version: crate::assistant::SCHEMA_VERSION.into(),
                 source_revisions: BTreeMap::from([("main.cmmn".into(), revision)]),
                 diagram_path: "main.cmmn".into(),
                 summary: "Refine ordering".into(),

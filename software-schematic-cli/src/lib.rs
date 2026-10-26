@@ -10,7 +10,11 @@ pub mod assistant;
 pub mod delivery_protocol;
 pub mod delivery_runtime;
 pub mod embedding_document;
+mod magic_api;
+mod magic_groups;
+mod magic_session;
 pub mod project_runtime;
+mod reference_deletion;
 pub mod schematic_graph;
 pub mod schematic_mcp;
 use include_dir::{Dir, include_dir};
@@ -23,6 +27,7 @@ use std::{
         Arc,
         atomic::{AtomicU64, Ordering},
     },
+    time::{Duration, Instant},
 };
 use thiserror::Error;
 use tower_http::services::{ServeDir, ServeFile};
@@ -647,12 +652,14 @@ pub struct AppState {
     project: Arc<PathBuf>,
     schematics: Arc<PathBuf>,
     assistant_slots: Arc<tokio::sync::Semaphore>,
+    magic_lock: Arc<std::sync::Mutex<()>>,
     embedding_jobs: Arc<tokio::sync::Mutex<BTreeMap<String, u64>>>,
     embedding_generation: Arc<AtomicU64>,
     embedding_slots: Arc<tokio::sync::Semaphore>,
     embedding_status: Arc<tokio::sync::RwLock<EmbeddingOutcome>>,
     document_write_lock: Arc<tokio::sync::Mutex<()>>,
     assistant_proposals: Arc<tokio::sync::RwLock<BTreeMap<String, AssistantProposalSubmission>>>,
+    assistant_repairs: Arc<tokio::sync::RwLock<BTreeMap<String, AssistantRepairRecord>>>,
     graph: Option<schematic_mcp::SchematicMcp>,
 }
 
@@ -660,21 +667,25 @@ impl AppState {
     pub fn new(project: impl AsRef<Path>) -> Result<Self> {
         let project = absolute(project.as_ref())?.canonicalize()?;
         let schematics = project.join("schematics").canonicalize()?;
+        reference_deletion::recover(&project)?;
         Ok(Self {
             project: Arc::new(project),
             schematics: Arc::new(schematics),
             assistant_slots: Arc::new(tokio::sync::Semaphore::new(2)),
+            magic_lock: Arc::new(std::sync::Mutex::new(())),
             embedding_jobs: Arc::new(tokio::sync::Mutex::new(BTreeMap::new())),
             embedding_generation: Arc::new(AtomicU64::new(0)),
             embedding_slots: Arc::new(tokio::sync::Semaphore::new(1)),
             embedding_status: Arc::new(tokio::sync::RwLock::new(EmbeddingOutcome::default())),
             document_write_lock: Arc::new(tokio::sync::Mutex::new(())),
             assistant_proposals: Arc::new(tokio::sync::RwLock::new(BTreeMap::new())),
+            assistant_repairs: Arc::new(tokio::sync::RwLock::new(BTreeMap::new())),
             graph: None,
         })
     }
 
     pub fn with_graph(mut self, graph: schematic_mcp::SchematicMcp) -> Self {
+        graph.attach_document_write_lock(self.document_write_lock.clone());
         self.graph = Some(graph);
         self
     }
@@ -971,6 +982,29 @@ struct AssistantProposalSubmission {
     proposal: assistant::AssistantPlan,
 }
 
+#[derive(Debug, Clone)]
+struct AssistantRepairRecord {
+    request: assistant::AssistantRequest,
+    candidate: assistant::AssistantPlan,
+    diagnostics: Vec<assistant::ProposalDiagnostic>,
+    manifest_version: String,
+    source_revision: String,
+    created_at: Instant,
+    attempts: u8,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct AssistantRepairRequest {
+    snapshot: serde_json::Value,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct AssistantRepairDismissRequest {
+    repair_token: String,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct AssistantInboxDismissRequest {
@@ -980,10 +1014,12 @@ struct AssistantInboxDismissRequest {
 pub fn app(state: AppState) -> Router {
     let web = state.project.join(".ss/web");
     Router::new()
+        .merge(magic_api::routes())
         .route("/api/project", get(project_metadata))
         .route("/api/diagrams", get(list_diagrams))
         .route("/api/file", get(read_file).put(write_file))
         .route("/api/file-deletes", post(delete_file))
+        .merge(reference_deletion::routes())
         .route("/api/files", post(write_files))
         .route("/api/graph-refresh", get(graph_refresh_status))
         .route("/api/embedding-status", get(embedding_status))
@@ -1001,6 +1037,14 @@ pub fn app(state: AppState) -> Router {
         .route(
             "/api/assistant/conversations",
             post(assistant_conversation).layer(DefaultBodyLimit::max(512 * 1024)),
+        )
+        .route(
+            "/api/assistant/repairs/{token}",
+            post(assistant_repair).layer(DefaultBodyLimit::max(512 * 1024)),
+        )
+        .route(
+            "/api/assistant/repair-dismissals",
+            post(dismiss_assistant_repair),
         )
         .route(
             "/api/assistant/inbox",
@@ -1275,7 +1319,7 @@ async fn dismiss_assistant_inbox(
 async fn assistant_proposal(
     State(state): State<AppState>,
     Json(request): Json<assistant::AssistantRequest>,
-) -> Result<Json<assistant::AssistantResult>> {
+) -> Result<Json<serde_json::Value>> {
     let _permit = state
         .assistant_slots
         .clone()
@@ -1285,9 +1329,9 @@ async fn assistant_proposal(
                 "assistant request limit reached; wait for an active request to finish".into(),
             )
         })?;
-    let result = tokio::time::timeout(
-        std::time::Duration::from_secs(30),
-        assistant::generate(
+    let outcome = tokio::time::timeout(
+        std::time::Duration::from_secs(65),
+        assistant::generate_outcome(
             &request,
             state.project.as_ref().clone(),
             resolved_assistant_provider(state.project.as_path()),
@@ -1295,7 +1339,144 @@ async fn assistant_proposal(
     )
     .await
     .map_err(|_| Error::Message("assistant provider timed out".into()))??;
-    Ok(Json(result))
+    assistant_outcome_response(&state, request, outcome, 1).await
+}
+
+async fn assistant_repair(
+    State(state): State<AppState>,
+    axum::extract::Path(token): axum::extract::Path<String>,
+    Json(payload): Json<AssistantRepairRequest>,
+) -> Result<Json<serde_json::Value>> {
+    let _permit = state
+        .assistant_slots
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| {
+            Error::Message(
+                "assistant request limit reached; wait for an active request to finish".into(),
+            )
+        })?;
+    let record = state
+        .assistant_repairs
+        .write()
+        .await
+        .remove(&token)
+        .ok_or_else(|| Error::Message("assistant repair is unavailable or expired".into()))?;
+    if record.created_at.elapsed() > Duration::from_secs(10 * 60) {
+        return Err(Error::Message(
+            "assistant repair is unavailable or expired".into(),
+        ));
+    }
+    if record.manifest_version != assistant::SCHEMA_VERSION {
+        return Err(Error::Message(
+            "assistant repair capabilities changed; request a new suggestion".into(),
+        ));
+    }
+    let mut request = record.request.clone();
+    let current_revision = payload.snapshot["sourceRevision"]
+        .as_str()
+        .unwrap_or_default();
+    let stale = current_revision != record.source_revision;
+    request.snapshot = payload.snapshot;
+    let provider = resolved_assistant_provider(state.project.as_path());
+    let outcome = if stale {
+        tokio::time::timeout(
+            Duration::from_secs(65),
+            assistant::generate_outcome(&request, state.project.as_ref().clone(), provider),
+        )
+        .await
+        .map_err(|_| Error::Message("assistant provider timed out".into()))??
+    } else {
+        tokio::time::timeout(
+            Duration::from_secs(30),
+            assistant::repair_outcome(
+                &request,
+                &record.candidate,
+                &record.diagnostics,
+                state.project.as_ref().clone(),
+                provider,
+            ),
+        )
+        .await
+        .map_err(|_| Error::Message("assistant repair timed out".into()))??
+    };
+    assistant_outcome_response(&state, request, outcome, record.attempts.saturating_add(1)).await
+}
+
+async fn dismiss_assistant_repair(
+    State(state): State<AppState>,
+    Json(request): Json<AssistantRepairDismissRequest>,
+) -> StatusCode {
+    state
+        .assistant_repairs
+        .write()
+        .await
+        .remove(&request.repair_token);
+    StatusCode::NO_CONTENT
+}
+
+async fn assistant_outcome_response(
+    state: &AppState,
+    request: assistant::AssistantRequest,
+    outcome: assistant::AssistantGenerationOutcome,
+    attempts: u8,
+) -> Result<Json<serde_json::Value>> {
+    match outcome {
+        assistant::AssistantGenerationOutcome::Valid(result) => {
+            Ok(Json(serde_json::to_value(result).map_err(|_| {
+                Error::Message("assistant result could not be encoded".into())
+            })?))
+        }
+        assistant::AssistantGenerationOutcome::Invalid {
+            candidate,
+            diagnostics,
+        } => {
+            let can_repair = diagnostics.iter().all(|diagnostic| diagnostic.repairable);
+            let repair_token = if can_repair {
+                let token = format!("{:032x}", rand::random::<u128>());
+                let mut repairs = state.assistant_repairs.write().await;
+                repairs.retain(|_, record| {
+                    record.created_at.elapsed() <= Duration::from_secs(10 * 60)
+                });
+                while repairs.len() >= 16 {
+                    if let Some(oldest) = repairs
+                        .iter()
+                        .min_by_key(|(_, record)| record.created_at)
+                        .map(|(token, _)| token.clone())
+                    {
+                        repairs.remove(&oldest);
+                    } else {
+                        break;
+                    }
+                }
+                repairs.insert(
+                    token.clone(),
+                    AssistantRepairRecord {
+                        request,
+                        candidate: candidate.proposal.clone(),
+                        diagnostics: diagnostics.clone(),
+                        manifest_version: assistant::SCHEMA_VERSION.into(),
+                        source_revision: candidate.proposal.source_revision.clone(),
+                        created_at: Instant::now(),
+                        attempts,
+                    },
+                );
+                Some(token)
+            } else {
+                None
+            };
+            Ok(Json(serde_json::json!({
+                "proposal": null,
+                "provider": candidate.provider,
+                "model": candidate.model,
+                "usage": candidate.usage,
+                "diagnostics": diagnostics,
+                "canRepair": can_repair,
+                "repairToken": repair_token,
+                "sourceRevision": candidate.proposal.source_revision,
+            })))
+        }
+    }
 }
 
 async fn assistant_conversation(
@@ -1477,6 +1658,11 @@ async fn write_file(
 ) -> Result<Json<WriteResponse>> {
     let _write_guard = state.document_write_lock.lock().await;
     let path = state.resolve(&request.path, true)?;
+    if reference_deletion::blocks_recreation(&state, &request.path)? {
+        return Err(Error::Message(
+            "This file is archived. Restore its archive before editing.".into(),
+        ));
+    }
     if !matches!(
         path.extension().and_then(|x| x.to_str()),
         Some("bpmn" | "cmmn" | "md")
@@ -1607,6 +1793,11 @@ async fn coordinated_write_documents(
             )));
         }
         let path = state.resolve(&write.path, true)?;
+        if reference_deletion::blocks_recreation(state, &write.path)? {
+            return Err(Error::Message(
+                "This file is archived. Restore its archive before editing.".into(),
+            ));
+        }
         if !matches!(
             path.extension().and_then(|value| value.to_str()),
             Some("bpmn" | "cmmn" | "md")
@@ -1804,6 +1995,9 @@ async fn schedule_project_embeddings(state: &AppState) -> Result<usize> {
         .map(|entry| entry.path().to_path_buf())
         .collect::<Vec<_>>();
     let mut scheduled = 0;
+    if let Some(graph) = &state.graph {
+        graph.schedule_name_embeddings();
+    }
     for path in documents {
         let physical = tokio::fs::read_to_string(&path).await?;
         let parsed = embedding_document::parse_markdown(&physical);
@@ -1830,7 +2024,12 @@ async fn schedule_project_embeddings(state: &AppState) -> Result<usize> {
 
 pub async fn backfill_embeddings(project: impl AsRef<Path>) -> Result<usize> {
     let state = AppState::new(project)?;
-    let scheduled = schedule_project_embeddings(&state).await?;
+    let name_count = schematic_graph::backfill_name_embeddings(
+        state.project.as_path(),
+        schematic_graph::LoadOptions::default(),
+    )
+    .await?;
+    let scheduled = schedule_project_embeddings(&state).await? + name_count;
     while !state.embedding_jobs.lock().await.is_empty() {
         tokio::time::sleep(std::time::Duration::from_millis(25)).await;
     }
@@ -2027,6 +2226,12 @@ async fn resolve_composition(
             }
         };
     let folder = state.resolve(&relative_folder, true)?;
+    let relative_diagram = format!("{relative_folder}/main.{extension}");
+    if reference_deletion::blocks_recreation(&state, &relative_diagram)? {
+        return Err(Error::Message(
+            "Composition is archived. Restore it from Diagrams and archives.".into(),
+        ));
+    }
     let diagram = folder.join(format!("main.{extension}"));
     let documentation = folder.join("main.md");
     let created = !diagram.exists();
@@ -2612,6 +2817,20 @@ mod tests {
         )
         .unwrap();
         assert_eq!(snapshot.summary.embedding_model, "all-MiniLM-L6-v2");
+        let envelope = crate::schematic_graph::derive_embedding_envelope(
+            directory.path(),
+            "native-name-test",
+            "marketd service in cybling.storage",
+            &crate::schematic_graph::LoadOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(envelope.dimensions, 384);
+        assert!(
+            envelope
+                .chunks
+                .iter()
+                .all(|c| c.vector.iter().all(|v| v.is_finite()))
+        );
     }
 
     #[test]
@@ -2970,9 +3189,16 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(hybrid_ready.retrieval_mode.as_deref(), Some("hybrid"));
-        assert_eq!(
+        assert!(matches!(
             hybrid_ready.vector_readiness,
-            Some(schematic_graph::VectorReadiness::Current)
+            Some(
+                schematic_graph::VectorReadiness::Pending
+                    | schematic_graph::VectorReadiness::Current
+            )
+        ));
+        assert_eq!(
+            server.summary().await.description_vector_readiness,
+            schematic_graph::VectorReadiness::Current
         );
         let physical = fs::read_to_string(path).unwrap();
         assert_eq!(embedding_document::parse_markdown(&physical).body, body);
@@ -3396,7 +3622,7 @@ mod tests {
         let router = app(AppState::new(directory.path()).unwrap());
         let (status, bytes) = send(router, "POST", "/api/assistant/proposals", Some(serde_json::json!({
             "requestId": "request-1", "prompt": "Improve this task", "snapshot": {
-                "version": "2.0", "diagramPath": "main.cmmn", "sourceRevision": "revision-1", "primaryNodeId": "Task_1",
+                "version": "3.0", "diagramPath": "main.cmmn", "sourceRevision": "revision-1", "primaryNodeId": "Task_1",
                 "graph": {"nodes": [{"id": "Task_1", "name": "work", "label": "Work", "status": "open"}], "flows": []}
             },
             "turns": [
@@ -3416,6 +3642,73 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn assistant_repair_api_keeps_candidates_server_side_and_refreshes_stale_context() {
+        let (directory, _) = initialized();
+        fs::create_dir_all(directory.path().join(".ss")).unwrap();
+        fs::write(
+            directory.path().join(".ss/assistant.json"),
+            br#"{"provider":"fake"}"#,
+        )
+        .unwrap();
+        let router = app(AppState::new(directory.path()).unwrap());
+        let snapshot = serde_json::json!({
+            "version":"3.0", "diagramKind":"bpmn", "diagramPath":"main.bpmn",
+            "sourceRevision":"repair-revision-1", "scope":"diagram",
+            "graph":{"nodes":[{"id":"Task_1","type":"bpmn:Task","name":"sales.Order#work","label":"Work","status":"open"}],"flows":[]}
+        });
+        let (status, bytes) = send(
+            router.clone(),
+            "POST",
+            "/api/assistant/proposals",
+            Some(serde_json::json!({
+                "requestId":"repair-request-1", "prompt":"[repair-always-fails]",
+                "snapshot": snapshot.clone(), "turns":[]
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let rejected: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert!(rejected["proposal"].is_null());
+        assert_eq!(rejected["canRepair"], true);
+        assert!(rejected.get("operations").is_none());
+        let first_token = rejected["repairToken"].as_str().unwrap();
+        assert_eq!(first_token.len(), 32);
+
+        let mut fresh_snapshot = snapshot.clone();
+        fresh_snapshot["sourceRevision"] = serde_json::json!("repair-revision-2");
+        let (status, bytes) = send(
+            router.clone(),
+            "POST",
+            &format!("/api/assistant/repairs/{first_token}"),
+            Some(serde_json::json!({"snapshot":fresh_snapshot})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let retried: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert!(retried["proposal"].is_null());
+        assert_eq!(retried["sourceRevision"], "repair-revision-2");
+        let second_token = retried["repairToken"].as_str().unwrap();
+        assert_ne!(first_token, second_token);
+
+        let (status, _) = send(
+            router.clone(),
+            "POST",
+            "/api/assistant/repair-dismissals",
+            Some(serde_json::json!({"repairToken":second_token})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let (status, _) = send(
+            router,
+            "POST",
+            &format!("/api/assistant/repairs/{second_token}"),
+            Some(serde_json::json!({"snapshot":fresh_snapshot})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
     async fn assistant_conversation_endpoint_returns_prose_without_a_proposal() {
         let (directory, _) = initialized();
         fs::create_dir_all(directory.path().join(".ss")).unwrap();
@@ -3428,7 +3721,7 @@ mod tests {
         let router = app(AppState::new(directory.path()).unwrap());
         let (status, bytes) = send(router.clone(), "POST", "/api/assistant/conversations", Some(serde_json::json!({
             "requestId": "conversation-1", "snapshot": {
-                "version": "2.0", "scope": "node", "diagramPath": "main.cmmn", "sourceRevision": "revision-1", "primaryElementId": "Task_1", "primaryNodeId": "Task_1",
+                "version": "3.0", "scope": "node", "diagramPath": "main.cmmn", "sourceRevision": "revision-1", "primaryElementId": "Task_1", "primaryNodeId": "Task_1",
                 "graph": {"nodes": [{"id": "Task_1", "type": "cmmn:HumanTask", "name": "work", "label": "Work", "status": "open"}], "flows": []}
             },
             "turns": [{"role":"user", "text":"What should this task do?"}]
@@ -3444,7 +3737,7 @@ mod tests {
         );
 
         let (status, _) = send(router, "POST", "/api/assistant/conversations", Some(serde_json::json!({
-            "requestId": "conversation-2", "snapshot": {"version":"2.0","diagramPath":"main.cmmn"},
+            "requestId": "conversation-2", "snapshot": {"version":"3.0","diagramPath":"main.cmmn"},
             "turns": [{"role":"assistant", "text":"Not a user turn"}]
         }))).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
@@ -3464,7 +3757,7 @@ mod tests {
         let _second = state.assistant_slots.clone().try_acquire_owned().unwrap();
         let router = app(state);
         let (status, bytes) = send(router, "POST", "/api/assistant/conversations", Some(serde_json::json!({
-            "requestId": "conversation-full", "snapshot": {"version":"2.0","diagramPath":"main.cmmn"},
+            "requestId": "conversation-full", "snapshot": {"version":"3.0","diagramPath":"main.cmmn"},
             "turns": [{"role":"user", "text":"Continue"}]
         }))).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
@@ -3486,7 +3779,7 @@ mod tests {
                 "requestId": "chat-request-1",
                 "prompt": "Rename the task",
                 "snapshot": {
-                    "version": "2.0",
+                    "version": "3.0",
                     "diagramKind": "cmmn",
                     "diagramPath": "main.cmmn",
                     "sourceRevision": "snapshot-revision",
@@ -3500,7 +3793,7 @@ mod tests {
                 }
             },
             "proposal": {
-                "version": "2.0",
+                "version": "3.0",
                 "requestId": "chat-request-1",
                 "sourceRevision": "snapshot-revision",
                 "summary": "Use a concise task label",
@@ -3525,5 +3818,121 @@ mod tests {
         let inbox: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(inbox[0]["request"]["requestId"], "chat-request-1");
         assert_eq!(inbox[0]["proposal"]["operations"][0]["label"], "Save data");
+    }
+    async fn magic_json(
+        router: Router,
+        method: &str,
+        uri: &str,
+        input: Option<serde_json::Value>,
+    ) -> serde_json::Value {
+        let (status, bytes) = send(router, method, uri, input).await;
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(status, StatusCode::OK, "{body}");
+        body
+    }
+    fn magic_snapshot(kind: &str) -> serde_json::Value {
+        let path = if kind == "bpmn" {
+            "main.bpmn"
+        } else {
+            "main.cmmn"
+        };
+        serde_json::json!({"version":assistant::SCHEMA_VERSION,"scope":"node","diagramKind":kind,"diagramPath":path,"sourceRevision":"revision-1","primaryNodeId":"Task_1","primaryElementId":"Task_1","graph":{"nodes":[{"id":"Task_1","type":if kind=="bpmn"{"bpmn:Task"}else{"cmmn:HumanTask"},"label":"Work","name":null,"status":"open"}],"flows":[]}})
+    }
+    #[tokio::test]
+    async fn magic_four_answers_automatically_draw_and_resume_only_the_same_object() {
+        for kind in ["bpmn", "cmmn"] {
+            let (directory, _) = initialized();
+            fs::write(
+                directory.path().join(".ss/assistant.json"),
+                br#"{"provider":"fake"}"#,
+            )
+            .unwrap();
+            let router = app(AppState::new(directory.path()).unwrap());
+            let snapshot = magic_snapshot(kind);
+            let scope = serde_json::json!({"diagramPath":snapshot["diagramPath"],"kind":"node","objectId":"Task_1"});
+            let mut session = magic_json(
+                router.clone(),
+                "POST",
+                "/api/assistant/magic",
+                Some(scope.clone()),
+            )
+            .await;
+            let id = session["id"].as_str().unwrap().to_owned();
+            let uri = format!("/api/assistant/magic/{id}");
+            for round in 0..5 {
+                let answer = serde_json::json!({"checkpoint":session["checkpoint"],"requestId":format!("answer-{round}"),"action":"answer","text":"[questions] Improve this workflow"});
+                session = magic_json(router.clone(), "PUT", &uri, Some(answer.clone())).await;
+                // Lost HTTP response / replay must not duplicate the user input.
+                let replay = magic_json(router.clone(), "PUT", &uri, Some(answer)).await;
+                assert_eq!(session["checkpoint"], replay["checkpoint"]);
+                session=magic_json(router.clone(),"POST",&format!("{uri}/generate"),Some(serde_json::json!({"checkpoint":session["checkpoint"],"requestId":format!("generate-{round}"),"snapshot":snapshot,"draw":false}))).await;
+                assert_eq!(session["questionCount"], (round + 1).min(4));
+                assert_eq!(
+                    session["phase"],
+                    if round < 4 { "interview" } else { "preview" }
+                );
+            }
+            assert!(session["proposal"].is_object());
+            let restarted = app(AppState::new(directory.path()).unwrap());
+            let resumed = magic_json(
+                restarted.clone(),
+                "POST",
+                "/api/assistant/magic",
+                Some(scope),
+            )
+            .await;
+            assert_eq!(resumed["questionCount"], 4);
+            assert_eq!(resumed["turns"], session["turns"]);
+            let another=magic_json(restarted.clone(),"POST","/api/assistant/magic",Some(serde_json::json!({"diagramPath":snapshot["diagramPath"],"kind":"node","objectId":"Task_2"}))).await;
+            assert_eq!(another["questionCount"], 0);
+            assert_eq!(another["turns"], serde_json::json!([]));
+            let (status, notes) = send(restarted, "GET", &format!("{uri}/export"), None).await;
+            assert_eq!(status, StatusCode::OK);
+            assert!(
+                String::from_utf8(notes)
+                    .unwrap()
+                    .contains("Improve this workflow")
+            );
+        }
+    }
+    #[tokio::test]
+    async fn magic_draws_early_and_recovers_provider_errors_without_losing_input() {
+        let (directory, _) = initialized();
+        fs::write(
+            directory.path().join(".ss/assistant.json"),
+            br#"{"provider":"fake"}"#,
+        )
+        .unwrap();
+        let router = app(AppState::new(directory.path()).unwrap());
+        let snapshot = magic_snapshot("bpmn");
+        let mut s = magic_json(
+            router.clone(),
+            "POST",
+            "/api/assistant/magic",
+            Some(serde_json::json!({"diagramPath":"main.bpmn","kind":"node","objectId":"Task_1"})),
+        )
+        .await;
+        let uri = format!("/api/assistant/magic/{}", s["id"].as_str().unwrap());
+        s=magic_json(router.clone(),"PUT",&uri,Some(serde_json::json!({"checkpoint":s["checkpoint"],"requestId":"answer","action":"answer","text":"[auth] My saved documentation must survive"}))).await;
+        s=magic_json(router.clone(),"POST",&format!("{uri}/generate"),Some(serde_json::json!({"checkpoint":s["checkpoint"],"requestId":"failed","snapshot":snapshot,"draw":false}))).await;
+        assert_eq!(s["phase"], "recoverableError");
+        assert!(
+            s["turns"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("saved documentation")
+        );
+        s=magic_json(router.clone(),"POST",&format!("{uri}/generate"),Some(serde_json::json!({"checkpoint":s["checkpoint"],"requestId":"draw-now","snapshot":snapshot,"draw":true}))).await;
+        assert_eq!(s["phase"], "preview");
+        assert_eq!(s["questionCount"], 0);
+        let (status,_)=send(router.clone(),"PUT",&uri,Some(serde_json::json!({"checkpoint":0,"requestId":"stale","action":"answer","text":"Should not overwrite"}))).await;
+        assert_ne!(status, StatusCode::OK);
+        s=magic_json(router.clone(),"PUT",&uri,Some(serde_json::json!({"checkpoint":s["checkpoint"],"requestId":"apply","action":"apply"}))).await;
+        s=magic_json(router.clone(),"PUT",&uri,Some(serde_json::json!({"checkpoint":s["checkpoint"],"requestId":"before","action":"before","recovery":{"diagrams":[["main.bpmn","before XML"]],"documents":[]}}))).await;
+        assert_eq!(s["phase"], "applying");
+        let restarted = app(AppState::new(directory.path()).unwrap());
+        let saved = magic_json(restarted, "GET", &uri, None).await;
+        assert_eq!(saved["phase"], "applying");
+        assert_eq!(saved["recovery"]["diagrams"][0][1], "before XML");
     }
 }

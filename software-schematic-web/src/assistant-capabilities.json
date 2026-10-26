@@ -1,0 +1,5188 @@
+{
+  "version": "3.0",
+  "standard": "BPMN 2.0",
+  "source": {
+    "package": "bpmn-moddle",
+    "uri": "http://www.omg.org/spec/BPMN/20100524/MODEL",
+    "prefix": "bpmn"
+  },
+  "operations": {
+    "replace_node_type": {
+      "diagrams": [
+        "bpmn"
+      ],
+      "preview": true,
+      "apply": true,
+      "undo": true,
+      "rollback": true
+    },
+    "update_node_label": {
+      "diagrams": [
+        "bpmn",
+        "cmmn"
+      ],
+      "preview": true,
+      "apply": true,
+      "undo": true,
+      "rollback": true
+    },
+    "update_node_name": {
+      "diagrams": [
+        "bpmn",
+        "cmmn"
+      ],
+      "preview": true,
+      "apply": true,
+      "undo": true,
+      "rollback": true
+    },
+    "set_node_status": {
+      "diagrams": [
+        "bpmn",
+        "cmmn"
+      ],
+      "preview": true,
+      "apply": true,
+      "undo": true,
+      "rollback": true
+    },
+    "set_process_reference": {
+      "diagrams": [
+        "bpmn",
+        "cmmn"
+      ],
+      "preview": true,
+      "apply": true,
+      "undo": true,
+      "rollback": true
+    },
+    "create_process": {
+      "diagrams": [
+        "bpmn"
+      ],
+      "preview": true,
+      "apply": true,
+      "undo": true,
+      "rollback": true
+    },
+    "open_process": {
+      "diagrams": [
+        "bpmn"
+      ],
+      "preview": true,
+      "apply": true,
+      "undo": true,
+      "rollback": true
+    },
+    "rename_process": {
+      "diagrams": [
+        "bpmn"
+      ],
+      "preview": true,
+      "apply": true,
+      "undo": true,
+      "rollback": true
+    },
+    "add_flow_node": {
+      "diagrams": [
+        "bpmn"
+      ],
+      "preview": true,
+      "apply": true,
+      "undo": true,
+      "rollback": true
+    },
+    "connect_sequence_flow": {
+      "diagrams": [
+        "bpmn"
+      ],
+      "preview": true,
+      "apply": true,
+      "undo": true,
+      "rollback": true
+    },
+    "add_participant": {
+      "diagrams": [
+        "bpmn"
+      ],
+      "preview": true,
+      "apply": true,
+      "undo": true,
+      "rollback": true
+    },
+    "connect_message_flow": {
+      "diagrams": [
+        "bpmn"
+      ],
+      "preview": true,
+      "apply": true,
+      "undo": true,
+      "rollback": true
+    },
+    "add_bpmn_element": {
+      "diagrams": [
+        "bpmn"
+      ],
+      "preview": true,
+      "apply": true,
+      "undo": true,
+      "rollback": true
+    },
+    "connect_bpmn": {
+      "diagrams": [
+        "bpmn"
+      ],
+      "preview": true,
+      "apply": true,
+      "undo": true,
+      "rollback": true
+    },
+    "update_bpmn_properties": {
+      "diagrams": [
+        "bpmn"
+      ],
+      "preview": true,
+      "apply": true,
+      "undo": true,
+      "rollback": true
+    },
+    "move_element": {
+      "diagrams": [
+        "bpmn",
+        "cmmn"
+      ],
+      "preview": true,
+      "apply": true,
+      "undo": true,
+      "rollback": true
+    },
+    "remove_element": {
+      "diagrams": [
+        "bpmn",
+        "cmmn"
+      ],
+      "preview": true,
+      "apply": true,
+      "undo": true,
+      "rollback": true
+    },
+    "disconnect_flow": {
+      "diagrams": [
+        "bpmn",
+        "cmmn"
+      ],
+      "preview": true,
+      "apply": true,
+      "undo": true,
+      "rollback": true
+    },
+    "add_plan_item": {
+      "diagrams": [
+        "cmmn"
+      ],
+      "preview": true,
+      "apply": true,
+      "undo": true,
+      "rollback": true
+    },
+    "connect_cmmn": {
+      "diagrams": [
+        "cmmn"
+      ],
+      "preview": true,
+      "apply": true,
+      "undo": true,
+      "rollback": true
+    },
+    "replace_diagram_markdown": {
+      "diagrams": [
+        "bpmn",
+        "cmmn"
+      ],
+      "preview": true,
+      "apply": true,
+      "undo": true,
+      "rollback": true
+    },
+    "replace_node_markdown": {
+      "diagrams": [
+        "bpmn",
+        "cmmn"
+      ],
+      "preview": true,
+      "apply": true,
+      "undo": true,
+      "rollback": true
+    },
+    "replace_edge_markdown": {
+      "diagrams": [
+        "bpmn",
+        "cmmn"
+      ],
+      "preview": true,
+      "apply": true,
+      "undo": true,
+      "rollback": true
+    }
+  },
+  "bpmn": {
+    "shapes": [
+      {
+        "type": "bpmn:AdHocSubProcess",
+        "category": "activity",
+        "parent": "canvasOrContainer",
+        "properties": [
+          {
+            "name": "id",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "extensionDefinitions",
+            "type": "ExtensionDefinition",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "name",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "auditing",
+            "type": "Auditing",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "monitoring",
+            "type": "Monitoring",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "categoryValueRef",
+            "type": "CategoryValue",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "incoming",
+            "type": "SequenceFlow",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "outgoing",
+            "type": "SequenceFlow",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "lanes",
+            "type": "Lane",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "isForCompensation",
+            "type": "Boolean",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "default",
+            "type": "SequenceFlow",
+            "many": false,
+            "reference": true,
+            "attribute": true
+          },
+          {
+            "name": "ioSpecification",
+            "type": "InputOutputSpecification",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "boundaryEventRefs",
+            "type": "BoundaryEvent",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "properties",
+            "type": "Property",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "dataInputAssociations",
+            "type": "DataInputAssociation",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "dataOutputAssociations",
+            "type": "DataOutputAssociation",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "startQuantity",
+            "type": "Integer",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "resources",
+            "type": "ResourceRole",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "completionQuantity",
+            "type": "Integer",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "loopCharacteristics",
+            "type": "LoopCharacteristics",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "laneSets",
+            "type": "LaneSet",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "flowElements",
+            "type": "FlowElement",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "incomingConversationLinks",
+            "type": "ConversationLink",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "outgoingConversationLinks",
+            "type": "ConversationLink",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "triggeredByEvent",
+            "type": "Boolean",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "artifacts",
+            "type": "Artifact",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "completionCondition",
+            "type": "Expression",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "ordering",
+            "type": "AdHocOrdering",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "cancelRemainingInstances",
+            "type": "Boolean",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          }
+        ],
+        "lifecycle": {
+          "preview": true,
+          "apply": true,
+          "undo": true,
+          "serialize": true,
+          "rollback": true
+        }
+      },
+      {
+        "type": "bpmn:BoundaryEvent",
+        "category": "attachment",
+        "parent": "activity",
+        "properties": [
+          {
+            "name": "id",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "extensionDefinitions",
+            "type": "ExtensionDefinition",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "name",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "auditing",
+            "type": "Auditing",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "monitoring",
+            "type": "Monitoring",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "categoryValueRef",
+            "type": "CategoryValue",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "incoming",
+            "type": "SequenceFlow",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "outgoing",
+            "type": "SequenceFlow",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "lanes",
+            "type": "Lane",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "incomingConversationLinks",
+            "type": "ConversationLink",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "outgoingConversationLinks",
+            "type": "ConversationLink",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "properties",
+            "type": "Property",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "parallelMultiple",
+            "type": "Boolean",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "dataOutputs",
+            "type": "DataOutput",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "dataOutputAssociations",
+            "type": "DataOutputAssociation",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "outputSet",
+            "type": "OutputSet",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "eventDefinitions",
+            "type": "EventDefinition",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "eventDefinitionRef",
+            "type": "EventDefinition",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "cancelActivity",
+            "type": "Boolean",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "attachedToRef",
+            "type": "Activity",
+            "many": false,
+            "reference": true,
+            "attribute": true
+          }
+        ],
+        "lifecycle": {
+          "preview": true,
+          "apply": true,
+          "undo": true,
+          "serialize": true,
+          "rollback": true
+        }
+      },
+      {
+        "type": "bpmn:BusinessRuleTask",
+        "category": "activity",
+        "parent": "canvasOrContainer",
+        "properties": [
+          {
+            "name": "id",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "extensionDefinitions",
+            "type": "ExtensionDefinition",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "name",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "auditing",
+            "type": "Auditing",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "monitoring",
+            "type": "Monitoring",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "categoryValueRef",
+            "type": "CategoryValue",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "incoming",
+            "type": "SequenceFlow",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "outgoing",
+            "type": "SequenceFlow",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "lanes",
+            "type": "Lane",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "isForCompensation",
+            "type": "Boolean",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "default",
+            "type": "SequenceFlow",
+            "many": false,
+            "reference": true,
+            "attribute": true
+          },
+          {
+            "name": "ioSpecification",
+            "type": "InputOutputSpecification",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "boundaryEventRefs",
+            "type": "BoundaryEvent",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "properties",
+            "type": "Property",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "dataInputAssociations",
+            "type": "DataInputAssociation",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "dataOutputAssociations",
+            "type": "DataOutputAssociation",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "startQuantity",
+            "type": "Integer",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "resources",
+            "type": "ResourceRole",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "completionQuantity",
+            "type": "Integer",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "loopCharacteristics",
+            "type": "LoopCharacteristics",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "incomingConversationLinks",
+            "type": "ConversationLink",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "outgoingConversationLinks",
+            "type": "ConversationLink",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "implementation",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          }
+        ],
+        "lifecycle": {
+          "preview": true,
+          "apply": true,
+          "undo": true,
+          "serialize": true,
+          "rollback": true
+        }
+      },
+      {
+        "type": "bpmn:CallActivity",
+        "category": "activity",
+        "parent": "canvasOrContainer",
+        "properties": [
+          {
+            "name": "id",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "extensionDefinitions",
+            "type": "ExtensionDefinition",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "name",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "auditing",
+            "type": "Auditing",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "monitoring",
+            "type": "Monitoring",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "categoryValueRef",
+            "type": "CategoryValue",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "incoming",
+            "type": "SequenceFlow",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "outgoing",
+            "type": "SequenceFlow",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "lanes",
+            "type": "Lane",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "isForCompensation",
+            "type": "Boolean",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "default",
+            "type": "SequenceFlow",
+            "many": false,
+            "reference": true,
+            "attribute": true
+          },
+          {
+            "name": "ioSpecification",
+            "type": "InputOutputSpecification",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "boundaryEventRefs",
+            "type": "BoundaryEvent",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "properties",
+            "type": "Property",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "dataInputAssociations",
+            "type": "DataInputAssociation",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "dataOutputAssociations",
+            "type": "DataOutputAssociation",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "startQuantity",
+            "type": "Integer",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "resources",
+            "type": "ResourceRole",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "completionQuantity",
+            "type": "Integer",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "loopCharacteristics",
+            "type": "LoopCharacteristics",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "incomingConversationLinks",
+            "type": "ConversationLink",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "outgoingConversationLinks",
+            "type": "ConversationLink",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "calledElement",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          }
+        ],
+        "lifecycle": {
+          "preview": true,
+          "apply": true,
+          "undo": true,
+          "serialize": true,
+          "rollback": true
+        }
+      },
+      {
+        "type": "bpmn:CallChoreography",
+        "category": "choreography",
+        "parent": "canvasOrContainer",
+        "properties": [
+          {
+            "name": "id",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "extensionDefinitions",
+            "type": "ExtensionDefinition",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "name",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "auditing",
+            "type": "Auditing",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "monitoring",
+            "type": "Monitoring",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "categoryValueRef",
+            "type": "CategoryValue",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "incoming",
+            "type": "SequenceFlow",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "outgoing",
+            "type": "SequenceFlow",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "lanes",
+            "type": "Lane",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "participantRef",
+            "type": "Participant",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "initiatingParticipantRef",
+            "type": "Participant",
+            "many": false,
+            "reference": true,
+            "attribute": true
+          },
+          {
+            "name": "correlationKeys",
+            "type": "CorrelationKey",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "loopType",
+            "type": "ChoreographyLoopType",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "calledChoreographyRef",
+            "type": "Choreography",
+            "many": false,
+            "reference": true,
+            "attribute": true
+          },
+          {
+            "name": "participantAssociations",
+            "type": "ParticipantAssociation",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          }
+        ],
+        "lifecycle": {
+          "preview": true,
+          "apply": true,
+          "undo": true,
+          "serialize": true,
+          "rollback": true
+        }
+      },
+      {
+        "type": "bpmn:CallConversation",
+        "category": "conversation",
+        "parent": "canvasOrContainer",
+        "properties": [
+          {
+            "name": "incomingConversationLinks",
+            "type": "ConversationLink",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "outgoingConversationLinks",
+            "type": "ConversationLink",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "id",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "extensionDefinitions",
+            "type": "ExtensionDefinition",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "name",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "participantRef",
+            "type": "Participant",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "messageFlowRefs",
+            "type": "MessageFlow",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "correlationKeys",
+            "type": "CorrelationKey",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "calledCollaborationRef",
+            "type": "Collaboration",
+            "many": false,
+            "reference": true,
+            "attribute": true
+          },
+          {
+            "name": "participantAssociations",
+            "type": "ParticipantAssociation",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          }
+        ],
+        "lifecycle": {
+          "preview": true,
+          "apply": true,
+          "undo": true,
+          "serialize": true,
+          "rollback": true
+        }
+      },
+      {
+        "type": "bpmn:ChoreographyTask",
+        "category": "choreography",
+        "parent": "canvasOrContainer",
+        "properties": [
+          {
+            "name": "id",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "extensionDefinitions",
+            "type": "ExtensionDefinition",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "name",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "auditing",
+            "type": "Auditing",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "monitoring",
+            "type": "Monitoring",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "categoryValueRef",
+            "type": "CategoryValue",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "incoming",
+            "type": "SequenceFlow",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "outgoing",
+            "type": "SequenceFlow",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "lanes",
+            "type": "Lane",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "participantRef",
+            "type": "Participant",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "initiatingParticipantRef",
+            "type": "Participant",
+            "many": false,
+            "reference": true,
+            "attribute": true
+          },
+          {
+            "name": "correlationKeys",
+            "type": "CorrelationKey",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "loopType",
+            "type": "ChoreographyLoopType",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "messageFlowRef",
+            "type": "MessageFlow",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          }
+        ],
+        "lifecycle": {
+          "preview": true,
+          "apply": true,
+          "undo": true,
+          "serialize": true,
+          "rollback": true
+        }
+      },
+      {
+        "type": "bpmn:ComplexGateway",
+        "category": "gateway",
+        "parent": "canvasOrContainer",
+        "properties": [
+          {
+            "name": "id",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "extensionDefinitions",
+            "type": "ExtensionDefinition",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "name",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "auditing",
+            "type": "Auditing",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "monitoring",
+            "type": "Monitoring",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "categoryValueRef",
+            "type": "CategoryValue",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "incoming",
+            "type": "SequenceFlow",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "outgoing",
+            "type": "SequenceFlow",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "lanes",
+            "type": "Lane",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "gatewayDirection",
+            "type": "GatewayDirection",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "activationCondition",
+            "type": "Expression",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "default",
+            "type": "SequenceFlow",
+            "many": false,
+            "reference": true,
+            "attribute": true
+          }
+        ],
+        "lifecycle": {
+          "preview": true,
+          "apply": true,
+          "undo": true,
+          "serialize": true,
+          "rollback": true
+        }
+      },
+      {
+        "type": "bpmn:Conversation",
+        "category": "conversation",
+        "parent": "canvasOrContainer",
+        "properties": [
+          {
+            "name": "incomingConversationLinks",
+            "type": "ConversationLink",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "outgoingConversationLinks",
+            "type": "ConversationLink",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "id",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "extensionDefinitions",
+            "type": "ExtensionDefinition",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "name",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "participantRef",
+            "type": "Participant",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "messageFlowRefs",
+            "type": "MessageFlow",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "correlationKeys",
+            "type": "CorrelationKey",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          }
+        ],
+        "lifecycle": {
+          "preview": true,
+          "apply": true,
+          "undo": true,
+          "serialize": true,
+          "rollback": true
+        }
+      },
+      {
+        "type": "bpmn:DataObjectReference",
+        "category": "data",
+        "parent": "canvasOrContainer",
+        "properties": [
+          {
+            "name": "id",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "extensionDefinitions",
+            "type": "ExtensionDefinition",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "itemSubjectRef",
+            "type": "ItemDefinition",
+            "many": false,
+            "reference": true,
+            "attribute": true
+          },
+          {
+            "name": "dataState",
+            "type": "DataState",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "name",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "auditing",
+            "type": "Auditing",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "monitoring",
+            "type": "Monitoring",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "categoryValueRef",
+            "type": "CategoryValue",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "dataObjectRef",
+            "type": "DataObject",
+            "many": false,
+            "reference": true,
+            "attribute": true
+          }
+        ],
+        "lifecycle": {
+          "preview": true,
+          "apply": true,
+          "undo": true,
+          "serialize": true,
+          "rollback": true
+        }
+      },
+      {
+        "type": "bpmn:DataStoreReference",
+        "category": "data",
+        "parent": "canvasOrContainer",
+        "properties": [
+          {
+            "name": "id",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "extensionDefinitions",
+            "type": "ExtensionDefinition",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "itemSubjectRef",
+            "type": "ItemDefinition",
+            "many": false,
+            "reference": true,
+            "attribute": true
+          },
+          {
+            "name": "dataState",
+            "type": "DataState",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "name",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "auditing",
+            "type": "Auditing",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "monitoring",
+            "type": "Monitoring",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "categoryValueRef",
+            "type": "CategoryValue",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "dataStoreRef",
+            "type": "DataStore",
+            "many": false,
+            "reference": true,
+            "attribute": true
+          }
+        ],
+        "lifecycle": {
+          "preview": true,
+          "apply": true,
+          "undo": true,
+          "serialize": true,
+          "rollback": true
+        }
+      },
+      {
+        "type": "bpmn:EndEvent",
+        "category": "event",
+        "parent": "canvasOrContainer",
+        "properties": [
+          {
+            "name": "id",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "extensionDefinitions",
+            "type": "ExtensionDefinition",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "name",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "auditing",
+            "type": "Auditing",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "monitoring",
+            "type": "Monitoring",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "categoryValueRef",
+            "type": "CategoryValue",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "incoming",
+            "type": "SequenceFlow",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "outgoing",
+            "type": "SequenceFlow",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "lanes",
+            "type": "Lane",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "incomingConversationLinks",
+            "type": "ConversationLink",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "outgoingConversationLinks",
+            "type": "ConversationLink",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "properties",
+            "type": "Property",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "dataInputs",
+            "type": "DataInput",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "dataInputAssociations",
+            "type": "DataInputAssociation",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "inputSet",
+            "type": "InputSet",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "eventDefinitions",
+            "type": "EventDefinition",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "eventDefinitionRef",
+            "type": "EventDefinition",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          }
+        ],
+        "lifecycle": {
+          "preview": true,
+          "apply": true,
+          "undo": true,
+          "serialize": true,
+          "rollback": true
+        }
+      },
+      {
+        "type": "bpmn:EventBasedGateway",
+        "category": "gateway",
+        "parent": "canvasOrContainer",
+        "properties": [
+          {
+            "name": "id",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "extensionDefinitions",
+            "type": "ExtensionDefinition",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "name",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "auditing",
+            "type": "Auditing",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "monitoring",
+            "type": "Monitoring",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "categoryValueRef",
+            "type": "CategoryValue",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "incoming",
+            "type": "SequenceFlow",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "outgoing",
+            "type": "SequenceFlow",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "lanes",
+            "type": "Lane",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "gatewayDirection",
+            "type": "GatewayDirection",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "instantiate",
+            "type": "Boolean",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "eventGatewayType",
+            "type": "EventBasedGatewayType",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          }
+        ],
+        "lifecycle": {
+          "preview": true,
+          "apply": true,
+          "undo": true,
+          "serialize": true,
+          "rollback": true
+        }
+      },
+      {
+        "type": "bpmn:ExclusiveGateway",
+        "category": "gateway",
+        "parent": "canvasOrContainer",
+        "properties": [
+          {
+            "name": "id",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "extensionDefinitions",
+            "type": "ExtensionDefinition",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "name",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "auditing",
+            "type": "Auditing",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "monitoring",
+            "type": "Monitoring",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "categoryValueRef",
+            "type": "CategoryValue",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "incoming",
+            "type": "SequenceFlow",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "outgoing",
+            "type": "SequenceFlow",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "lanes",
+            "type": "Lane",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "gatewayDirection",
+            "type": "GatewayDirection",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "default",
+            "type": "SequenceFlow",
+            "many": false,
+            "reference": true,
+            "attribute": true
+          }
+        ],
+        "lifecycle": {
+          "preview": true,
+          "apply": true,
+          "undo": true,
+          "serialize": true,
+          "rollback": true
+        }
+      },
+      {
+        "type": "bpmn:Group",
+        "category": "artifact",
+        "parent": "canvasOrContainer",
+        "properties": [
+          {
+            "name": "id",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "extensionDefinitions",
+            "type": "ExtensionDefinition",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "categoryValueRef",
+            "type": "CategoryValue",
+            "many": false,
+            "reference": true,
+            "attribute": true
+          }
+        ],
+        "lifecycle": {
+          "preview": true,
+          "apply": true,
+          "undo": true,
+          "serialize": true,
+          "rollback": true
+        }
+      },
+      {
+        "type": "bpmn:ImplicitThrowEvent",
+        "category": "event",
+        "parent": "canvasOrContainer",
+        "properties": [
+          {
+            "name": "id",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "extensionDefinitions",
+            "type": "ExtensionDefinition",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "name",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "auditing",
+            "type": "Auditing",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "monitoring",
+            "type": "Monitoring",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "categoryValueRef",
+            "type": "CategoryValue",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "incoming",
+            "type": "SequenceFlow",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "outgoing",
+            "type": "SequenceFlow",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "lanes",
+            "type": "Lane",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "incomingConversationLinks",
+            "type": "ConversationLink",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "outgoingConversationLinks",
+            "type": "ConversationLink",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "properties",
+            "type": "Property",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "dataInputs",
+            "type": "DataInput",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "dataInputAssociations",
+            "type": "DataInputAssociation",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "inputSet",
+            "type": "InputSet",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "eventDefinitions",
+            "type": "EventDefinition",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "eventDefinitionRef",
+            "type": "EventDefinition",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          }
+        ],
+        "lifecycle": {
+          "preview": true,
+          "apply": true,
+          "undo": true,
+          "serialize": true,
+          "rollback": true
+        }
+      },
+      {
+        "type": "bpmn:InclusiveGateway",
+        "category": "gateway",
+        "parent": "canvasOrContainer",
+        "properties": [
+          {
+            "name": "id",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "extensionDefinitions",
+            "type": "ExtensionDefinition",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "name",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "auditing",
+            "type": "Auditing",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "monitoring",
+            "type": "Monitoring",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "categoryValueRef",
+            "type": "CategoryValue",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "incoming",
+            "type": "SequenceFlow",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "outgoing",
+            "type": "SequenceFlow",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "lanes",
+            "type": "Lane",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "gatewayDirection",
+            "type": "GatewayDirection",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "default",
+            "type": "SequenceFlow",
+            "many": false,
+            "reference": true,
+            "attribute": true
+          }
+        ],
+        "lifecycle": {
+          "preview": true,
+          "apply": true,
+          "undo": true,
+          "serialize": true,
+          "rollback": true
+        }
+      },
+      {
+        "type": "bpmn:IntermediateCatchEvent",
+        "category": "event",
+        "parent": "canvasOrContainer",
+        "properties": [
+          {
+            "name": "id",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "extensionDefinitions",
+            "type": "ExtensionDefinition",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "name",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "auditing",
+            "type": "Auditing",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "monitoring",
+            "type": "Monitoring",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "categoryValueRef",
+            "type": "CategoryValue",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "incoming",
+            "type": "SequenceFlow",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "outgoing",
+            "type": "SequenceFlow",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "lanes",
+            "type": "Lane",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "incomingConversationLinks",
+            "type": "ConversationLink",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "outgoingConversationLinks",
+            "type": "ConversationLink",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "properties",
+            "type": "Property",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "parallelMultiple",
+            "type": "Boolean",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "dataOutputs",
+            "type": "DataOutput",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "dataOutputAssociations",
+            "type": "DataOutputAssociation",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "outputSet",
+            "type": "OutputSet",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "eventDefinitions",
+            "type": "EventDefinition",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "eventDefinitionRef",
+            "type": "EventDefinition",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          }
+        ],
+        "lifecycle": {
+          "preview": true,
+          "apply": true,
+          "undo": true,
+          "serialize": true,
+          "rollback": true
+        }
+      },
+      {
+        "type": "bpmn:IntermediateThrowEvent",
+        "category": "event",
+        "parent": "canvasOrContainer",
+        "properties": [
+          {
+            "name": "id",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "extensionDefinitions",
+            "type": "ExtensionDefinition",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "name",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "auditing",
+            "type": "Auditing",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "monitoring",
+            "type": "Monitoring",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "categoryValueRef",
+            "type": "CategoryValue",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "incoming",
+            "type": "SequenceFlow",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "outgoing",
+            "type": "SequenceFlow",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "lanes",
+            "type": "Lane",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "incomingConversationLinks",
+            "type": "ConversationLink",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "outgoingConversationLinks",
+            "type": "ConversationLink",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "properties",
+            "type": "Property",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "dataInputs",
+            "type": "DataInput",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "dataInputAssociations",
+            "type": "DataInputAssociation",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "inputSet",
+            "type": "InputSet",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "eventDefinitions",
+            "type": "EventDefinition",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "eventDefinitionRef",
+            "type": "EventDefinition",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          }
+        ],
+        "lifecycle": {
+          "preview": true,
+          "apply": true,
+          "undo": true,
+          "serialize": true,
+          "rollback": true
+        }
+      },
+      {
+        "type": "bpmn:Lane",
+        "category": "lane",
+        "parent": "participantOrLane",
+        "properties": [
+          {
+            "name": "id",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "extensionDefinitions",
+            "type": "ExtensionDefinition",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "name",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "partitionElementRef",
+            "type": "BaseElement",
+            "many": false,
+            "reference": true,
+            "attribute": true
+          },
+          {
+            "name": "partitionElement",
+            "type": "BaseElement",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "flowNodeRef",
+            "type": "FlowNode",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "childLaneSet",
+            "type": "LaneSet",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          }
+        ],
+        "lifecycle": {
+          "preview": true,
+          "apply": true,
+          "undo": true,
+          "serialize": true,
+          "rollback": true
+        }
+      },
+      {
+        "type": "bpmn:ManualTask",
+        "category": "activity",
+        "parent": "canvasOrContainer",
+        "properties": [
+          {
+            "name": "id",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "extensionDefinitions",
+            "type": "ExtensionDefinition",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "name",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "auditing",
+            "type": "Auditing",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "monitoring",
+            "type": "Monitoring",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "categoryValueRef",
+            "type": "CategoryValue",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "incoming",
+            "type": "SequenceFlow",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "outgoing",
+            "type": "SequenceFlow",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "lanes",
+            "type": "Lane",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "isForCompensation",
+            "type": "Boolean",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "default",
+            "type": "SequenceFlow",
+            "many": false,
+            "reference": true,
+            "attribute": true
+          },
+          {
+            "name": "ioSpecification",
+            "type": "InputOutputSpecification",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "boundaryEventRefs",
+            "type": "BoundaryEvent",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "properties",
+            "type": "Property",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "dataInputAssociations",
+            "type": "DataInputAssociation",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "dataOutputAssociations",
+            "type": "DataOutputAssociation",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "startQuantity",
+            "type": "Integer",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "resources",
+            "type": "ResourceRole",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "completionQuantity",
+            "type": "Integer",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "loopCharacteristics",
+            "type": "LoopCharacteristics",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "incomingConversationLinks",
+            "type": "ConversationLink",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "outgoingConversationLinks",
+            "type": "ConversationLink",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          }
+        ],
+        "lifecycle": {
+          "preview": true,
+          "apply": true,
+          "undo": true,
+          "serialize": true,
+          "rollback": true
+        }
+      },
+      {
+        "type": "bpmn:ParallelGateway",
+        "category": "gateway",
+        "parent": "canvasOrContainer",
+        "properties": [
+          {
+            "name": "id",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "extensionDefinitions",
+            "type": "ExtensionDefinition",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "name",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "auditing",
+            "type": "Auditing",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "monitoring",
+            "type": "Monitoring",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "categoryValueRef",
+            "type": "CategoryValue",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "incoming",
+            "type": "SequenceFlow",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "outgoing",
+            "type": "SequenceFlow",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "lanes",
+            "type": "Lane",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "gatewayDirection",
+            "type": "GatewayDirection",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          }
+        ],
+        "lifecycle": {
+          "preview": true,
+          "apply": true,
+          "undo": true,
+          "serialize": true,
+          "rollback": true
+        }
+      },
+      {
+        "type": "bpmn:Participant",
+        "category": "participant",
+        "parent": "canvasOrContainer",
+        "properties": [
+          {
+            "name": "incomingConversationLinks",
+            "type": "ConversationLink",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "outgoingConversationLinks",
+            "type": "ConversationLink",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "id",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "extensionDefinitions",
+            "type": "ExtensionDefinition",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "name",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "interfaceRef",
+            "type": "Interface",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "participantMultiplicity",
+            "type": "ParticipantMultiplicity",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "endPointRefs",
+            "type": "EndPoint",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "processRef",
+            "type": "Process",
+            "many": false,
+            "reference": true,
+            "attribute": true
+          }
+        ],
+        "lifecycle": {
+          "preview": true,
+          "apply": true,
+          "undo": true,
+          "serialize": true,
+          "rollback": true
+        }
+      },
+      {
+        "type": "bpmn:ReceiveTask",
+        "category": "activity",
+        "parent": "canvasOrContainer",
+        "properties": [
+          {
+            "name": "id",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "extensionDefinitions",
+            "type": "ExtensionDefinition",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "name",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "auditing",
+            "type": "Auditing",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "monitoring",
+            "type": "Monitoring",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "categoryValueRef",
+            "type": "CategoryValue",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "incoming",
+            "type": "SequenceFlow",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "outgoing",
+            "type": "SequenceFlow",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "lanes",
+            "type": "Lane",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "isForCompensation",
+            "type": "Boolean",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "default",
+            "type": "SequenceFlow",
+            "many": false,
+            "reference": true,
+            "attribute": true
+          },
+          {
+            "name": "ioSpecification",
+            "type": "InputOutputSpecification",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "boundaryEventRefs",
+            "type": "BoundaryEvent",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "properties",
+            "type": "Property",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "dataInputAssociations",
+            "type": "DataInputAssociation",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "dataOutputAssociations",
+            "type": "DataOutputAssociation",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "startQuantity",
+            "type": "Integer",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "resources",
+            "type": "ResourceRole",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "completionQuantity",
+            "type": "Integer",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "loopCharacteristics",
+            "type": "LoopCharacteristics",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "incomingConversationLinks",
+            "type": "ConversationLink",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "outgoingConversationLinks",
+            "type": "ConversationLink",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "implementation",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "instantiate",
+            "type": "Boolean",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "operationRef",
+            "type": "Operation",
+            "many": false,
+            "reference": true,
+            "attribute": true
+          },
+          {
+            "name": "messageRef",
+            "type": "Message",
+            "many": false,
+            "reference": true,
+            "attribute": true
+          }
+        ],
+        "lifecycle": {
+          "preview": true,
+          "apply": true,
+          "undo": true,
+          "serialize": true,
+          "rollback": true
+        }
+      },
+      {
+        "type": "bpmn:ScriptTask",
+        "category": "activity",
+        "parent": "canvasOrContainer",
+        "properties": [
+          {
+            "name": "id",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "extensionDefinitions",
+            "type": "ExtensionDefinition",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "name",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "auditing",
+            "type": "Auditing",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "monitoring",
+            "type": "Monitoring",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "categoryValueRef",
+            "type": "CategoryValue",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "incoming",
+            "type": "SequenceFlow",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "outgoing",
+            "type": "SequenceFlow",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "lanes",
+            "type": "Lane",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "isForCompensation",
+            "type": "Boolean",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "default",
+            "type": "SequenceFlow",
+            "many": false,
+            "reference": true,
+            "attribute": true
+          },
+          {
+            "name": "ioSpecification",
+            "type": "InputOutputSpecification",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "boundaryEventRefs",
+            "type": "BoundaryEvent",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "properties",
+            "type": "Property",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "dataInputAssociations",
+            "type": "DataInputAssociation",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "dataOutputAssociations",
+            "type": "DataOutputAssociation",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "startQuantity",
+            "type": "Integer",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "resources",
+            "type": "ResourceRole",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "completionQuantity",
+            "type": "Integer",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "loopCharacteristics",
+            "type": "LoopCharacteristics",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "incomingConversationLinks",
+            "type": "ConversationLink",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "outgoingConversationLinks",
+            "type": "ConversationLink",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "scriptFormat",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "script",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          }
+        ],
+        "lifecycle": {
+          "preview": true,
+          "apply": true,
+          "undo": true,
+          "serialize": true,
+          "rollback": true
+        }
+      },
+      {
+        "type": "bpmn:SendTask",
+        "category": "activity",
+        "parent": "canvasOrContainer",
+        "properties": [
+          {
+            "name": "id",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "extensionDefinitions",
+            "type": "ExtensionDefinition",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "name",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "auditing",
+            "type": "Auditing",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "monitoring",
+            "type": "Monitoring",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "categoryValueRef",
+            "type": "CategoryValue",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "incoming",
+            "type": "SequenceFlow",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "outgoing",
+            "type": "SequenceFlow",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "lanes",
+            "type": "Lane",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "isForCompensation",
+            "type": "Boolean",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "default",
+            "type": "SequenceFlow",
+            "many": false,
+            "reference": true,
+            "attribute": true
+          },
+          {
+            "name": "ioSpecification",
+            "type": "InputOutputSpecification",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "boundaryEventRefs",
+            "type": "BoundaryEvent",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "properties",
+            "type": "Property",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "dataInputAssociations",
+            "type": "DataInputAssociation",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "dataOutputAssociations",
+            "type": "DataOutputAssociation",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "startQuantity",
+            "type": "Integer",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "resources",
+            "type": "ResourceRole",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "completionQuantity",
+            "type": "Integer",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "loopCharacteristics",
+            "type": "LoopCharacteristics",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "incomingConversationLinks",
+            "type": "ConversationLink",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "outgoingConversationLinks",
+            "type": "ConversationLink",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "implementation",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "operationRef",
+            "type": "Operation",
+            "many": false,
+            "reference": true,
+            "attribute": true
+          },
+          {
+            "name": "messageRef",
+            "type": "Message",
+            "many": false,
+            "reference": true,
+            "attribute": true
+          }
+        ],
+        "lifecycle": {
+          "preview": true,
+          "apply": true,
+          "undo": true,
+          "serialize": true,
+          "rollback": true
+        }
+      },
+      {
+        "type": "bpmn:ServiceTask",
+        "category": "activity",
+        "parent": "canvasOrContainer",
+        "properties": [
+          {
+            "name": "id",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "extensionDefinitions",
+            "type": "ExtensionDefinition",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "name",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "auditing",
+            "type": "Auditing",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "monitoring",
+            "type": "Monitoring",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "categoryValueRef",
+            "type": "CategoryValue",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "incoming",
+            "type": "SequenceFlow",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "outgoing",
+            "type": "SequenceFlow",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "lanes",
+            "type": "Lane",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "isForCompensation",
+            "type": "Boolean",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "default",
+            "type": "SequenceFlow",
+            "many": false,
+            "reference": true,
+            "attribute": true
+          },
+          {
+            "name": "ioSpecification",
+            "type": "InputOutputSpecification",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "boundaryEventRefs",
+            "type": "BoundaryEvent",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "properties",
+            "type": "Property",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "dataInputAssociations",
+            "type": "DataInputAssociation",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "dataOutputAssociations",
+            "type": "DataOutputAssociation",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "startQuantity",
+            "type": "Integer",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "resources",
+            "type": "ResourceRole",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "completionQuantity",
+            "type": "Integer",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "loopCharacteristics",
+            "type": "LoopCharacteristics",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "incomingConversationLinks",
+            "type": "ConversationLink",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "outgoingConversationLinks",
+            "type": "ConversationLink",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "implementation",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "operationRef",
+            "type": "Operation",
+            "many": false,
+            "reference": true,
+            "attribute": true
+          }
+        ],
+        "lifecycle": {
+          "preview": true,
+          "apply": true,
+          "undo": true,
+          "serialize": true,
+          "rollback": true
+        }
+      },
+      {
+        "type": "bpmn:StartEvent",
+        "category": "event",
+        "parent": "canvasOrContainer",
+        "properties": [
+          {
+            "name": "id",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "extensionDefinitions",
+            "type": "ExtensionDefinition",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "name",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "auditing",
+            "type": "Auditing",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "monitoring",
+            "type": "Monitoring",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "categoryValueRef",
+            "type": "CategoryValue",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "incoming",
+            "type": "SequenceFlow",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "outgoing",
+            "type": "SequenceFlow",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "lanes",
+            "type": "Lane",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "incomingConversationLinks",
+            "type": "ConversationLink",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "outgoingConversationLinks",
+            "type": "ConversationLink",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "properties",
+            "type": "Property",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "parallelMultiple",
+            "type": "Boolean",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "dataOutputs",
+            "type": "DataOutput",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "dataOutputAssociations",
+            "type": "DataOutputAssociation",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "outputSet",
+            "type": "OutputSet",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "eventDefinitions",
+            "type": "EventDefinition",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "eventDefinitionRef",
+            "type": "EventDefinition",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "isInterrupting",
+            "type": "Boolean",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          }
+        ],
+        "lifecycle": {
+          "preview": true,
+          "apply": true,
+          "undo": true,
+          "serialize": true,
+          "rollback": true
+        }
+      },
+      {
+        "type": "bpmn:SubChoreography",
+        "category": "choreography",
+        "parent": "canvasOrContainer",
+        "properties": [
+          {
+            "name": "id",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "extensionDefinitions",
+            "type": "ExtensionDefinition",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "name",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "auditing",
+            "type": "Auditing",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "monitoring",
+            "type": "Monitoring",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "categoryValueRef",
+            "type": "CategoryValue",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "incoming",
+            "type": "SequenceFlow",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "outgoing",
+            "type": "SequenceFlow",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "lanes",
+            "type": "Lane",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "participantRef",
+            "type": "Participant",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "initiatingParticipantRef",
+            "type": "Participant",
+            "many": false,
+            "reference": true,
+            "attribute": true
+          },
+          {
+            "name": "correlationKeys",
+            "type": "CorrelationKey",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "loopType",
+            "type": "ChoreographyLoopType",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "laneSets",
+            "type": "LaneSet",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "flowElements",
+            "type": "FlowElement",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "artifacts",
+            "type": "Artifact",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          }
+        ],
+        "lifecycle": {
+          "preview": true,
+          "apply": true,
+          "undo": true,
+          "serialize": true,
+          "rollback": true
+        }
+      },
+      {
+        "type": "bpmn:SubConversation",
+        "category": "conversation",
+        "parent": "canvasOrContainer",
+        "properties": [
+          {
+            "name": "incomingConversationLinks",
+            "type": "ConversationLink",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "outgoingConversationLinks",
+            "type": "ConversationLink",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "id",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "extensionDefinitions",
+            "type": "ExtensionDefinition",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "name",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "participantRef",
+            "type": "Participant",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "messageFlowRefs",
+            "type": "MessageFlow",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "correlationKeys",
+            "type": "CorrelationKey",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "conversationNodes",
+            "type": "ConversationNode",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          }
+        ],
+        "lifecycle": {
+          "preview": true,
+          "apply": true,
+          "undo": true,
+          "serialize": true,
+          "rollback": true
+        }
+      },
+      {
+        "type": "bpmn:SubProcess",
+        "category": "activity",
+        "parent": "canvasOrContainer",
+        "properties": [
+          {
+            "name": "id",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "extensionDefinitions",
+            "type": "ExtensionDefinition",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "name",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "auditing",
+            "type": "Auditing",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "monitoring",
+            "type": "Monitoring",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "categoryValueRef",
+            "type": "CategoryValue",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "incoming",
+            "type": "SequenceFlow",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "outgoing",
+            "type": "SequenceFlow",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "lanes",
+            "type": "Lane",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "isForCompensation",
+            "type": "Boolean",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "default",
+            "type": "SequenceFlow",
+            "many": false,
+            "reference": true,
+            "attribute": true
+          },
+          {
+            "name": "ioSpecification",
+            "type": "InputOutputSpecification",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "boundaryEventRefs",
+            "type": "BoundaryEvent",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "properties",
+            "type": "Property",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "dataInputAssociations",
+            "type": "DataInputAssociation",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "dataOutputAssociations",
+            "type": "DataOutputAssociation",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "startQuantity",
+            "type": "Integer",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "resources",
+            "type": "ResourceRole",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "completionQuantity",
+            "type": "Integer",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "loopCharacteristics",
+            "type": "LoopCharacteristics",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "laneSets",
+            "type": "LaneSet",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "flowElements",
+            "type": "FlowElement",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "incomingConversationLinks",
+            "type": "ConversationLink",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "outgoingConversationLinks",
+            "type": "ConversationLink",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "triggeredByEvent",
+            "type": "Boolean",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "artifacts",
+            "type": "Artifact",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          }
+        ],
+        "lifecycle": {
+          "preview": true,
+          "apply": true,
+          "undo": true,
+          "serialize": true,
+          "rollback": true
+        }
+      },
+      {
+        "type": "bpmn:Task",
+        "category": "activity",
+        "parent": "canvasOrContainer",
+        "properties": [
+          {
+            "name": "id",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "extensionDefinitions",
+            "type": "ExtensionDefinition",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "name",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "auditing",
+            "type": "Auditing",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "monitoring",
+            "type": "Monitoring",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "categoryValueRef",
+            "type": "CategoryValue",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "incoming",
+            "type": "SequenceFlow",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "outgoing",
+            "type": "SequenceFlow",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "lanes",
+            "type": "Lane",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "isForCompensation",
+            "type": "Boolean",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "default",
+            "type": "SequenceFlow",
+            "many": false,
+            "reference": true,
+            "attribute": true
+          },
+          {
+            "name": "ioSpecification",
+            "type": "InputOutputSpecification",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "boundaryEventRefs",
+            "type": "BoundaryEvent",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "properties",
+            "type": "Property",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "dataInputAssociations",
+            "type": "DataInputAssociation",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "dataOutputAssociations",
+            "type": "DataOutputAssociation",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "startQuantity",
+            "type": "Integer",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "resources",
+            "type": "ResourceRole",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "completionQuantity",
+            "type": "Integer",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "loopCharacteristics",
+            "type": "LoopCharacteristics",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "incomingConversationLinks",
+            "type": "ConversationLink",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "outgoingConversationLinks",
+            "type": "ConversationLink",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          }
+        ],
+        "lifecycle": {
+          "preview": true,
+          "apply": true,
+          "undo": true,
+          "serialize": true,
+          "rollback": true
+        }
+      },
+      {
+        "type": "bpmn:TextAnnotation",
+        "category": "artifact",
+        "parent": "canvasOrContainer",
+        "properties": [
+          {
+            "name": "id",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "extensionDefinitions",
+            "type": "ExtensionDefinition",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "text",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "textFormat",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          }
+        ],
+        "lifecycle": {
+          "preview": true,
+          "apply": true,
+          "undo": true,
+          "serialize": true,
+          "rollback": true
+        }
+      },
+      {
+        "type": "bpmn:Transaction",
+        "category": "activity",
+        "parent": "canvasOrContainer",
+        "properties": [
+          {
+            "name": "id",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "extensionDefinitions",
+            "type": "ExtensionDefinition",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "name",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "auditing",
+            "type": "Auditing",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "monitoring",
+            "type": "Monitoring",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "categoryValueRef",
+            "type": "CategoryValue",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "incoming",
+            "type": "SequenceFlow",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "outgoing",
+            "type": "SequenceFlow",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "lanes",
+            "type": "Lane",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "isForCompensation",
+            "type": "Boolean",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "default",
+            "type": "SequenceFlow",
+            "many": false,
+            "reference": true,
+            "attribute": true
+          },
+          {
+            "name": "ioSpecification",
+            "type": "InputOutputSpecification",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "boundaryEventRefs",
+            "type": "BoundaryEvent",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "properties",
+            "type": "Property",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "dataInputAssociations",
+            "type": "DataInputAssociation",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "dataOutputAssociations",
+            "type": "DataOutputAssociation",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "startQuantity",
+            "type": "Integer",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "resources",
+            "type": "ResourceRole",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "completionQuantity",
+            "type": "Integer",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "loopCharacteristics",
+            "type": "LoopCharacteristics",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "laneSets",
+            "type": "LaneSet",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "flowElements",
+            "type": "FlowElement",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "incomingConversationLinks",
+            "type": "ConversationLink",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "outgoingConversationLinks",
+            "type": "ConversationLink",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "triggeredByEvent",
+            "type": "Boolean",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "artifacts",
+            "type": "Artifact",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "protocol",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "method",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          }
+        ],
+        "lifecycle": {
+          "preview": true,
+          "apply": true,
+          "undo": true,
+          "serialize": true,
+          "rollback": true
+        }
+      },
+      {
+        "type": "bpmn:UserTask",
+        "category": "activity",
+        "parent": "canvasOrContainer",
+        "properties": [
+          {
+            "name": "id",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "extensionDefinitions",
+            "type": "ExtensionDefinition",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "name",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "auditing",
+            "type": "Auditing",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "monitoring",
+            "type": "Monitoring",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "categoryValueRef",
+            "type": "CategoryValue",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "incoming",
+            "type": "SequenceFlow",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "outgoing",
+            "type": "SequenceFlow",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "lanes",
+            "type": "Lane",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "isForCompensation",
+            "type": "Boolean",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "default",
+            "type": "SequenceFlow",
+            "many": false,
+            "reference": true,
+            "attribute": true
+          },
+          {
+            "name": "ioSpecification",
+            "type": "InputOutputSpecification",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "boundaryEventRefs",
+            "type": "BoundaryEvent",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "properties",
+            "type": "Property",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "dataInputAssociations",
+            "type": "DataInputAssociation",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "dataOutputAssociations",
+            "type": "DataOutputAssociation",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "startQuantity",
+            "type": "Integer",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "resources",
+            "type": "ResourceRole",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "completionQuantity",
+            "type": "Integer",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "loopCharacteristics",
+            "type": "LoopCharacteristics",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "incomingConversationLinks",
+            "type": "ConversationLink",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "outgoingConversationLinks",
+            "type": "ConversationLink",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "renderings",
+            "type": "Rendering",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "implementation",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          }
+        ],
+        "lifecycle": {
+          "preview": true,
+          "apply": true,
+          "undo": true,
+          "serialize": true,
+          "rollback": true
+        }
+      }
+    ],
+    "connections": [
+      {
+        "type": "bpmn:Association",
+        "category": "connection",
+        "properties": [
+          {
+            "name": "id",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "extensionDefinitions",
+            "type": "ExtensionDefinition",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "associationDirection",
+            "type": "AssociationDirection",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "sourceRef",
+            "type": "BaseElement",
+            "many": false,
+            "reference": true,
+            "attribute": true
+          },
+          {
+            "name": "targetRef",
+            "type": "BaseElement",
+            "many": false,
+            "reference": true,
+            "attribute": true
+          }
+        ],
+        "lifecycle": {
+          "preview": true,
+          "apply": true,
+          "undo": true,
+          "serialize": true,
+          "rollback": true
+        }
+      },
+      {
+        "type": "bpmn:ConversationAssociation",
+        "category": "connection",
+        "properties": [
+          {
+            "name": "id",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "extensionDefinitions",
+            "type": "ExtensionDefinition",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "innerConversationNodeRef",
+            "type": "ConversationNode",
+            "many": false,
+            "reference": true,
+            "attribute": true
+          },
+          {
+            "name": "outerConversationNodeRef",
+            "type": "ConversationNode",
+            "many": false,
+            "reference": true,
+            "attribute": true
+          }
+        ],
+        "lifecycle": {
+          "preview": true,
+          "apply": true,
+          "undo": true,
+          "serialize": true,
+          "rollback": true
+        }
+      },
+      {
+        "type": "bpmn:ConversationLink",
+        "category": "connection",
+        "properties": [
+          {
+            "name": "id",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "extensionDefinitions",
+            "type": "ExtensionDefinition",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "sourceRef",
+            "type": "InteractionNode",
+            "many": false,
+            "reference": true,
+            "attribute": true
+          },
+          {
+            "name": "targetRef",
+            "type": "InteractionNode",
+            "many": false,
+            "reference": true,
+            "attribute": true
+          },
+          {
+            "name": "name",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          }
+        ],
+        "lifecycle": {
+          "preview": true,
+          "apply": true,
+          "undo": true,
+          "serialize": true,
+          "rollback": true
+        }
+      },
+      {
+        "type": "bpmn:DataAssociation",
+        "category": "connection",
+        "properties": [
+          {
+            "name": "id",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "extensionDefinitions",
+            "type": "ExtensionDefinition",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "sourceRef",
+            "type": "ItemAwareElement",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "targetRef",
+            "type": "ItemAwareElement",
+            "many": false,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "transformation",
+            "type": "FormalExpression",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "assignment",
+            "type": "Assignment",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          }
+        ],
+        "lifecycle": {
+          "preview": true,
+          "apply": true,
+          "undo": true,
+          "serialize": true,
+          "rollback": true
+        }
+      },
+      {
+        "type": "bpmn:DataInputAssociation",
+        "category": "connection",
+        "properties": [
+          {
+            "name": "id",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "extensionDefinitions",
+            "type": "ExtensionDefinition",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "sourceRef",
+            "type": "ItemAwareElement",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "targetRef",
+            "type": "ItemAwareElement",
+            "many": false,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "transformation",
+            "type": "FormalExpression",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "assignment",
+            "type": "Assignment",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          }
+        ],
+        "lifecycle": {
+          "preview": true,
+          "apply": true,
+          "undo": true,
+          "serialize": true,
+          "rollback": true
+        }
+      },
+      {
+        "type": "bpmn:DataOutputAssociation",
+        "category": "connection",
+        "properties": [
+          {
+            "name": "id",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "extensionDefinitions",
+            "type": "ExtensionDefinition",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "sourceRef",
+            "type": "ItemAwareElement",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "targetRef",
+            "type": "ItemAwareElement",
+            "many": false,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "transformation",
+            "type": "FormalExpression",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "assignment",
+            "type": "Assignment",
+            "many": true,
+            "reference": false,
+            "attribute": false
+          }
+        ],
+        "lifecycle": {
+          "preview": true,
+          "apply": true,
+          "undo": true,
+          "serialize": true,
+          "rollback": true
+        }
+      },
+      {
+        "type": "bpmn:MessageFlow",
+        "category": "connection",
+        "properties": [
+          {
+            "name": "id",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "extensionDefinitions",
+            "type": "ExtensionDefinition",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "name",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "sourceRef",
+            "type": "InteractionNode",
+            "many": false,
+            "reference": true,
+            "attribute": true
+          },
+          {
+            "name": "targetRef",
+            "type": "InteractionNode",
+            "many": false,
+            "reference": true,
+            "attribute": true
+          },
+          {
+            "name": "messageRef",
+            "type": "Message",
+            "many": false,
+            "reference": true,
+            "attribute": true
+          }
+        ],
+        "lifecycle": {
+          "preview": true,
+          "apply": true,
+          "undo": true,
+          "serialize": true,
+          "rollback": true
+        }
+      },
+      {
+        "type": "bpmn:SequenceFlow",
+        "category": "connection",
+        "properties": [
+          {
+            "name": "id",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "extensionDefinitions",
+            "type": "ExtensionDefinition",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "name",
+            "type": "String",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "auditing",
+            "type": "Auditing",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "monitoring",
+            "type": "Monitoring",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "categoryValueRef",
+            "type": "CategoryValue",
+            "many": true,
+            "reference": true,
+            "attribute": false
+          },
+          {
+            "name": "isImmediate",
+            "type": "Boolean",
+            "many": false,
+            "reference": false,
+            "attribute": true
+          },
+          {
+            "name": "conditionExpression",
+            "type": "Expression",
+            "many": false,
+            "reference": false,
+            "attribute": false
+          },
+          {
+            "name": "sourceRef",
+            "type": "FlowNode",
+            "many": false,
+            "reference": true,
+            "attribute": true
+          },
+          {
+            "name": "targetRef",
+            "type": "FlowNode",
+            "many": false,
+            "reference": true,
+            "attribute": true
+          }
+        ],
+        "lifecycle": {
+          "preview": true,
+          "apply": true,
+          "undo": true,
+          "serialize": true,
+          "rollback": true
+        }
+      }
+    ],
+    "eventDefinitions": [
+      "bpmn:CancelEventDefinition",
+      "bpmn:CompensateEventDefinition",
+      "bpmn:ConditionalEventDefinition",
+      "bpmn:ErrorEventDefinition",
+      "bpmn:EscalationEventDefinition",
+      "bpmn:LinkEventDefinition",
+      "bpmn:MessageEventDefinition",
+      "bpmn:SignalEventDefinition",
+      "bpmn:TerminateEventDefinition",
+      "bpmn:TimerEventDefinition"
+    ]
+  },
+  "digest": "f35c798f69da3df4ce913be246653a83b3fa06332d1f6dc0a69a674c7db9b481"
+}

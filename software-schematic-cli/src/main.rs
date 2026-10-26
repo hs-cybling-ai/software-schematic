@@ -39,7 +39,7 @@ enum Command {
         #[arg(long, default_value = ".")]
         project: PathBuf,
     },
-    /// Precompute and persist Markdown embedding headers.
+    /// Precompute entity-name vectors and Markdown embedding headers.
     Embeddings {
         #[arg(long, default_value = ".")]
         project: PathBuf,
@@ -98,7 +98,7 @@ async fn main() -> Result<()> {
         Command::Mcp { project } => serve_mcp(project).await?,
         Command::Embeddings { project } => {
             let count = backfill_embeddings(project).await?;
-            println!("Updated {count} Markdown embedding artifact(s).");
+            println!("Updated {count} entity-name or Markdown embedding artifact(s).");
         }
         Command::Update { project } => {
             let layout = update_project(project)?;

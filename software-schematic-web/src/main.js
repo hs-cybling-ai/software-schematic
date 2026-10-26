@@ -9,6 +9,9 @@ import { createDiagramAdapter } from './diagram-adapters.ts';
 import { approveProposal, assistantComposerIntent, assertRevertRevision, ASSISTANT_SCHEMA_VERSION, buildContextSnapshot, createProposalBeforeState, DIAGRAM_OPERATION_REGISTRY, executeModelerOperation, isAssistantEligible, proposalGroups, stableRevision, validateProposal } from './assistant.js';
 import { applyNodeStatus, hydrateNodeStatuses, importTabXML, isStatusEligible as isTabStatusEligible, statusFor } from './status-rendering.js';
 import { saveStatusPresentation } from './save-status.js';
+import { MagicClient, MAGIC_QUESTION_LIMIT, magicNotes, ownedBpmnGraph, prepareMagicProposal, applyMagicGroups } from './magic.js';
+import { ProposalReviews } from './proposal-reviews.js';
+import { installReferenceDeletion, openReferenceLibrary } from './reference-deletion.js';
 import './styles.css';
 
 const md = new MarkdownIt({ html: false, linkify: true, typographer: true });
@@ -40,6 +43,8 @@ const daemon = daemonParams.get('daemonToken') ? {
   sessionId: globalThis.crypto?.randomUUID?.() || `browser-${Date.now()}`, lastEventId: 0, timer: null,
 } : null;
 let runtimeProposal = null;
+const proposalReviews = new ProposalReviews();
+let pendingAssistantReview = null;
 let currentBuildRequest = null;
 let selectedBuildBump = null;
 let selectedBuildBaseVersion = null;
@@ -178,17 +183,32 @@ async function runtimeDecision(kind, diagnostic = null) {
 }
 
 async function reviewRuntimeProposal(record) {
-  if (!record || runtimeProposal?.proposalId === record.proposalId) return;
-  await openDiagram(record.diagramPath);
-  await openAssistant({ scope: 'diagram', invoker: $('#assistant-revert') });
-  const snapshot = await currentAssistantSnapshot();
-  snapshot.requestId = record.proposalId;
-  assistant.snapshot = snapshot;
-  assistant.proposal = validateProposal({ version: record.operationRegistryVersion, requestId: record.proposalId, sourceRevision: snapshot.sourceRevision, summary: record.summary, assumptions: record.assumptions, warnings: record.warnings, operations: record.operations }, snapshot);
-  runtimeProposal = record;
-  renderProposal(assistant.proposal);
-  setAssistantPhase('preview');
+  if (!proposalReviews.claim(record)) return;
+  try {
+    await openDiagram(record.diagramPath);
+    await openAssistant({ scope: 'diagram', invoker: $('#assistant-revert') });
+    const snapshot = await currentAssistantSnapshot();
+    snapshot.requestId = record.proposalId;
+    assistant.snapshot = snapshot;
+    assistant.proposal = validateProposal({ version: record.operationRegistryVersion, requestId: record.proposalId, sourceRevision: snapshot.sourceRevision, summary: record.summary, assumptions: record.assumptions, warnings: record.warnings, operations: record.operations }, snapshot);
+    runtimeProposal = record;
+    renderProposal(assistant.proposal);
+    setAssistantPhase('preview');
+  } catch (error) { proposalReviews.release(record.proposalId); throw error; }
 }
+
+function offerAssistantReview(review) {
+  pendingAssistantReview = review;
+  $('#assistant-review-pending').classList.remove('hidden');
+}
+
+$('#assistant-review-pending').addEventListener('click', async () => {
+  const review = pendingAssistantReview;
+  if (!review || assistant.phase !== 'closed') return;
+  pendingAssistantReview = null;
+  $('#assistant-review-pending').classList.add('hidden');
+  try { await review(); } catch (error) { offerAssistantReview(review); showToast(error.message); }
+});
 
 async function pollRuntime() {
   if (!daemon) return;
@@ -198,7 +218,7 @@ async function pollRuntime() {
     for (const block of text.split('\n\n').filter(Boolean)) {
       const id = Number(block.match(/^id: (\d+)/m)?.[1] || 0); const data = block.match(/^data: (.+)$/m)?.[1];
       if (id) daemon.lastEventId = Math.max(daemon.lastEventId, id);
-      if (data) { const event = JSON.parse(data); if (event.kind === 'proposalSubmitted' && event.proposalId) await reviewRuntimeProposal(await api(runtimePath(`/api/runtime/proposals/${encodeURIComponent(event.proposalId)}`))); }
+      if (data) { const event = JSON.parse(data); if (event.kind === 'proposalSubmitted' && event.proposalId) { const record = await api(runtimePath(`/api/runtime/proposals/${encodeURIComponent(event.proposalId)}`)); if (proposalReviews.available(record)) offerAssistantReview(() => reviewRuntimeProposal(record)); } }
     }
     const plans = await api(runtimePath('/api/runtime/build-plans'));
     if (currentBuildRequest?.manifest?.planId) {
@@ -484,8 +504,10 @@ async function openDiagram(path, originPath = null) {
     openElementComposition(element);
   }, true);
   eventBus.on('selection.changed', ({ newSelection }) => { if (activeTab === tab) selectElement(newSelection[0] || null); });
+  installReferenceDeletion(tab, { api, flushAll: flushAllDeletionEdits, reconcile: reconcileReferenceDeletion, showError: showToast, manual: () => assistant.phase !== 'applying', historyChanged: syncHistoryControls });
   eventBus.on('commandStack.changed', () => {
-    scheduleDiagramSave(tab);
+    syncHistoryControls();
+    if (!tab.deletionBusy) scheduleDiagramSave(tab);
     if (activeTab === tab) $('#element-label').value = selectedElement ? tab.adapter.elementLabel(selectedElement) : '';
   });
   eventBus.on('element.dblclick', 5000, (event) => {
@@ -507,6 +529,7 @@ async function activateTab(tab) {
     item.tabButton.setAttribute('aria-selected', item === tab ? 'true' : 'false');
   }
   activeTab = tab;
+  syncHistoryControls();
   selectedElement = null;
   $('#return-to-anchor')?.classList.toggle('hidden', !tab.originPath || !tabs.has(tab.originPath));
   renderBreadcrumbs(tab.path);
@@ -719,7 +742,9 @@ async function updateBusinessProperty(property, value) {
   else activeTab.modeler.get('modeling').updateProperties(selectedElement, { [property]: value || undefined });
 }
 
-const assistant = { scope: null, element: null, invoker: null, controller: null, snapshot: null, proposal: null, submissionId: null, lastBeforeState: null, turns: [], invocationId: null, phase: 'closed' };
+const magicPath = (path) => daemon ? runtimePath(path) : path;
+let magic = new MagicClient(api, magicPath);
+const assistant = { scope: null, element: null, invoker: null, controller: null, snapshot: null, proposal: null, submissionId: null, repairToken: null, diagnostics: [], lastBeforeState: null, turns: [], invocationId: null, phase: 'closed' };
 
 function renderAssistantTranscript() {
   const transcript = $('#assistant-transcript');
@@ -745,7 +770,7 @@ function renderAssistantTranscript() {
       suggest.type = 'button';
       suggest.className = 'assistant-response-action';
       suggest.title = 'Generate structured updates from this conversation';
-      suggest.innerHTML = '<i data-lucide="sparkles"></i><span>Suggest changes</span>';
+      suggest.innerHTML = '<i data-lucide="sparkles"></i><span>Draw now</span>';
       actions.append(suggest);
       item.append(actions);
     }
@@ -765,13 +790,53 @@ function renderAssistantTranscript() {
 
 function assistantError(message = '') {
   const control = $('#assistant-error');
+  control.replaceChildren();
   control.textContent = message;
   control.classList.toggle('hidden', !message);
 }
 
+function renderAssistantRepairError(result) {
+  const control = $('#assistant-error');
+  control.replaceChildren();
+  const title = document.createElement('strong');
+  title.textContent = 'The suggestion needs repair';
+  const list = document.createElement('ul');
+  for (const diagnostic of result.diagnostics || []) {
+    const item = document.createElement('li');
+    item.textContent = diagnostic.message;
+    list.append(item);
+  }
+  const actions = document.createElement('div');
+  actions.className = 'assistant-error-actions';
+  if (result.canRepair && result.repairToken) {
+    const fix = document.createElement('button');
+    fix.id = 'assistant-fix-suggestion';
+    fix.type = 'button';
+    fix.className = 'primary-button';
+    fix.textContent = 'Fix suggestion';
+    actions.append(fix);
+  }
+  const continueButton = document.createElement('button');
+  continueButton.id = 'assistant-continue-after-error';
+  continueButton.type = 'button';
+  continueButton.className = 'secondary-button';
+  continueButton.textContent = 'Refine changes';
+  actions.append(continueButton);
+  control.append(title, list, actions);
+  control.classList.remove('hidden');
+  control.focus?.();
+}
+
 function syncAssistantComposer() {
-  const interviewing = assistant.phase === 'interview';
-  const stopping = assistant.phase === 'requestingInterview';
+  $('#assistant-recover').classList.toggle('hidden', !assistant.recoveryBlocked);
+  const busy = ['opening', 'capturing', 'requestingInterview', 'requestingSuggestion', 'repairing', 'applying'].includes(assistant.phase);
+  $('#assistant-progress').textContent = `${magic.session?.questionCount || 0}/${MAGIC_QUESTION_LIMIT} questions · ${assistant.saveStatus || 'Saved locally'}`;
+  $('#assistant-draw').disabled = busy || !magic.session?.turns.some(turn => turn.role === 'user') || !assistantProvider || assistant.recoveryBlocked;
+  $('#assistant-fresh').disabled = busy || (!magic.session && !magic.scope) || assistant.recoveryBlocked;
+  $('#assistant-export').disabled = !magic.session && !magic.scope && !$('#assistant-prompt').value;
+
+  const interviewing = assistant.phase === 'interview' && !assistant.recoveryBlocked;
+  const stopping = ['requestingInterview', 'requestingSuggestion', 'repairing'].includes(assistant.phase);
   const prompt = $('#assistant-prompt');
   const submit = $('#assistant-submit');
   prompt.disabled = !assistantProvider || (!interviewing && !stopping);
@@ -784,7 +849,7 @@ function syncAssistantComposer() {
 
 function setAssistantPhase(phase) {
   assistant.phase = phase;
-  $('#assistant-transcript').setAttribute('aria-busy', String(phase === 'requestingInterview' || phase === 'requestingSuggestion'));
+  $('#assistant-transcript').setAttribute('aria-busy', String(phase === 'requestingInterview' || phase === 'requestingSuggestion' || phase === 'repairing'));
   syncAssistantComposer();
   renderAssistantTranscript();
 }
@@ -797,23 +862,36 @@ function resetAssistantInvocation() {
   assistant.snapshot = null;
   assistant.proposal = null;
   assistant.submissionId = null;
+  assistant.repairToken = null;
+  assistant.diagnostics = [];
   assistant.turns = [];
   assistant.invocationId = null;
   assistant.phase = 'closed';
+  magic.session = null;
+  assistant.saveStatus = '';
+  assistant.recoveryBlocked = false;
   renderAssistantTranscript();
   renderProposal(null);
 }
 
 async function discardExternalProposal() {
   if (runtimeProposal) {
-    await runtimeDecision('reject');
+    if (runtimeProposal.state === 'awaitingReview') await runtimeDecision('reject');
     runtimeProposal = null;
   }
   await dismissSubmittedProposal();
 }
 
 async function closeAssistant({ discardExternal = true } = {}) {
+  if (assistant.phase === 'applying') { assistantError('Drawing is being applied; close will be available when it finishes.'); return; }
+  if (assistant.phase === 'capturing') { assistantError('Saving your answer; close will be available when the checkpoint finishes.'); return; }
   assistant.controller?.abort();
+  if (magic.pending || (!magic.session && $('#assistant-prompt').value.trim())) { assistantError('This input has not been saved. Retry sending or export notes before closing.'); return; }
+  if (magic.session) {
+    try { await magic.refresh(); if ($('#assistant-prompt').value) await magic.update('draft', { text: $('#assistant-prompt').value }); await magic.update('suspend'); }
+    catch (error) { assistant.saveStatus = 'Save failed'; assistantError(`Design could not be saved: ${error.message}. Export notes before closing.`); syncAssistantComposer(); return; }
+  }
+  await discardAssistantRepair();
   if (discardExternal) await discardExternalProposal();
   $('#assistant-modal').classList.add('hidden');
   const invoker = assistant.invoker;
@@ -823,19 +901,24 @@ async function closeAssistant({ discardExternal = true } = {}) {
 }
 
 async function openAssistant({ scope, elementId, invoker }) {
+  if (assistant.phase !== 'closed') { await closeAssistant(); if (assistant.phase !== 'closed') return; }
   assistant.controller?.abort();
   if (assistant.submissionId || runtimeProposal) await discardExternalProposal();
+  magic = new MagicClient(api, magicPath);
   const element = elementId ? activeTab?.modeler.get('elementRegistry').get(elementId) : null;
   if (scope === 'node' && !isAssistantEligible(element)) return;
   assistant.scope = scope;
   assistant.element = element;
   assistant.invoker = invoker || document.activeElement;
+  assistant.saveStatus = 'Opening saved design…';
   assistant.invocationId = globalThis.crypto?.randomUUID?.() || `invocation-${Date.now()}`;
   const invocationId = assistant.invocationId;
   const invocationTab = activeTab;
   assistant.snapshot = null;
   assistant.proposal = null;
   assistant.submissionId = null;
+  assistant.repairToken = null;
+  assistant.diagnostics = [];
   assistant.turns = [];
   assistantError();
   renderAssistantTranscript();
@@ -855,10 +938,28 @@ async function openAssistant({ scope, elementId, invoker }) {
     const snapshot = await currentAssistantSnapshot({ scope, element, tab: invocationTab });
     if (assistant.invocationId !== invocationId) return;
     assistant.snapshot = snapshot;
-    setAssistantPhase('interview');
+    const session = await magic.open(snapshot);
+    if (assistant.invocationId !== invocationId) return;
+    assistant.turns = session.turns;
+    $('#assistant-prompt').value = session.draftInput || '';
+    assistant.saveStatus = 'Saved locally';
+    // Interrupted application must be reconciled before accepting further mutations.
+    assistant.recoveryBlocked = session.phase === 'applying';
+    if (assistant.recoveryBlocked) {
+      setAssistantPhase('repairableError');
+      assistantError('Drawing was interrupted during application. Saved notes and before-state are retained. Reload the diagram and recover the interrupted group before drawing again.');
+    } else if (session.proposal && session.sourceRevision === snapshot.sourceRevision && session.phase === 'preview') {
+      snapshot.requestId = session.proposal.requestId;
+      try { assistant.proposal = prepareMagicProposal(session.proposal, snapshot).proposal; renderProposal(assistant.proposal); setAssistantPhase('preview'); }
+      catch (error) { setAssistantPhase('interview'); assistantError(error.message); }
+    } else {
+      setAssistantPhase('interview');
+      if (session.turns.length) showToast('Resumed saved design for this object');
+    }
     $('#assistant-prompt').focus();
   } catch (error) {
     if (assistant.invocationId !== invocationId) return;
+    assistant.saveStatus = 'Saved context unavailable';
     assistantError(error.message);
     setAssistantPhase('interview');
   }
@@ -890,6 +991,20 @@ async function dismissSubmittedProposal() {
   assistant.submissionId = null;
 }
 
+async function discardAssistantRepair() {
+  if (!assistant.repairToken) return;
+  const repairToken = assistant.repairToken;
+  assistant.repairToken = null;
+  assistant.diagnostics = [];
+  try {
+    await api('/api/assistant/repair-dismissals', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ repairToken }),
+    });
+  } catch {}
+}
+
 window.addEventListener('ssw:assistant', (event) => openAssistant(event.detail).catch((error) => assistantError(error.message)));
 $('#assistant-close').addEventListener('click', () => closeAssistant().catch((error) => assistantError(error.message)));
 $('#assistant-modal').addEventListener('click', (event) => { if (event.target === $('#assistant-modal')) closeAssistant().catch((error) => assistantError(error.message)); });
@@ -907,6 +1022,22 @@ async function currentAssistantSnapshot({ scope = assistant.scope, element = ass
     edgeMarkdown: scope === 'edge' && elementDoc ? await readFile(elementDoc, true) : '',
     flush: async () => {},
   });
+  const references = snapshot.graph.nodes.filter(node => node.name && !node.name.includes('#') && ['bpmn:CallActivity', 'bpmn:SubProcess', 'cmmn:ProcessTask'].includes(node.type) && (scope === 'diagram' || node.id === element?.id));
+  snapshot.ownedDiagrams = [];
+  for (const node of references) {
+    let path;
+    try { path = `${compositionFolderForQualifiedName(node.name)}/main.bpmn`; } catch { continue; }
+    if (snapshot.ownedDiagrams.some(owned => owned.diagramPath === path)) continue;
+    if (tabs.has(path)) await flushDiagram(tabs.get(path));
+    const xml = await readFile(path, true);
+    if (!xml) continue;
+    const graph = ownedBpmnGraph(xml, path);
+    snapshot.ownedDiagrams.push({ diagramPath: path, graph });
+    for (const field of ['nodes', 'flows']) for (const item of graph[field]) if (!snapshot.graph[field].some(existing => existing.id === item.id)) snapshot.graph[field].push(item);
+  }
+  delete snapshot.sourceRevision;
+  if (new TextEncoder().encode(JSON.stringify(snapshot)).length > 256 * 1024) throw new Error('Owned diagram context exceeds the assistant limit; export notes and refine a smaller scope');
+  snapshot.sourceRevision = stableRevision(snapshot);
   return snapshot;
 }
 
@@ -942,7 +1073,7 @@ function renderProposal(proposal) {
   continueButton.id = 'assistant-continue';
   continueButton.type = 'button';
   continueButton.className = 'secondary-button';
-  continueButton.textContent = 'Continue interview';
+  continueButton.textContent = 'Refine changes';
   const approveButton = document.createElement('button');
   approveButton.id = 'assistant-approve';
   approveButton.type = 'button';
@@ -955,34 +1086,79 @@ function renderProposal(proposal) {
   thread.scrollTop = thread.scrollHeight;
 }
 
-async function submitAssistantTurn() {
-  if (assistant.phase !== 'interview') return;
-  const prompt = $('#assistant-prompt').value.trim();
-  if (!prompt) return assistantError('Ask a question or describe the design you want to refine.');
-  assistant.turns.push({ role: 'user', text: prompt });
-  $('#assistant-prompt').value = '';
-  setAssistantPhase('requestingInterview'); assistantError();
-  const controller = new AbortController(); assistant.controller?.abort(); assistant.controller = controller;
-  try {
-    const requestId = globalThis.crypto?.randomUUID?.() || `request-${Date.now()}`;
-    const result = await api('/api/assistant/conversations', { method: 'POST', headers: { 'content-type': 'application/json' }, signal: controller.signal, body: JSON.stringify({ requestId, snapshot: assistant.snapshot, turns: assistant.turns }) });
-    if (assistant.controller !== controller || controller.signal.aborted) return;
-    assistant.turns.push({ role: 'assistant', text: result.reply });
-  } catch (error) { if (error.name !== 'AbortError') assistantError(error.message); }
-  finally { if (assistant.controller === controller) { assistant.controller = null; setAssistantPhase('interview'); } }
+function showMagicFailure(error) {
+  assistant.saveStatus = magic.pending ? 'Save failed — input retained' : 'Saved design available';
+  setAssistantPhase('interview');
+  assistantError(`${error.message}. Retry drawing or export your saved notes.`);
 }
 
-function stopAssistantResponse() {
-  if (assistant.phase !== 'requestingInterview') return;
+async function runMagicGeneration({ draw = false } = {}) {
+  if (!magic.session || assistant.recoveryBlocked) return;
+  const invocationId = assistant.invocationId;
+  const client = magic;
+  setAssistantPhase(draw ? 'requestingSuggestion' : 'requestingInterview'); assistantError();
+  const controller = new AbortController(); assistant.controller?.abort(); assistant.controller = controller;
+  const timeout = setTimeout(() => controller.abort(), 135000);
+  try {
+    const snapshot = await currentAssistantSnapshot();
+    if (assistant.invocationId !== invocationId || controller.signal.aborted) return;
+    const session = await client.generate(snapshot, { draw, signal: controller.signal });
+    if (assistant.invocationId !== invocationId || controller.signal.aborted) return;
+    assistant.snapshot = snapshot;
+    assistant.turns = session.turns;
+    assistant.saveStatus = 'Saved locally';
+    if (session.proposal) {
+      snapshot.requestId = session.proposal.requestId;
+      const prepared = prepareMagicProposal(session.proposal, snapshot);
+      if (prepared.skipped.length) await client.update('preview', { proposal: prepared.proposal });
+      assistant.proposal = prepared.proposal;
+      setAssistantPhase('preview'); renderProposal(assistant.proposal);
+    } else {
+      setAssistantPhase('interview');
+      if (session.phase === 'recoverableError') assistantError(session.diagnostics.map(d => d.message).join('\n') + '\nRetry drawing or export your saved notes.');
+    }
+  } catch (error) {
+    if (assistant.invocationId !== invocationId || assistant.controller !== controller) return;
+    try { await client.refresh(); assistant.turns = client.session.turns; } catch {}
+    if (assistant.invocationId !== invocationId || assistant.controller !== controller) return;
+    showMagicFailure(error.name === 'AbortError' ? new Error('Drawing stopped; your accepted design is saved') : error);
+  } finally {
+    clearTimeout(timeout);
+    if (assistant.controller === controller) { assistant.controller = null; syncAssistantComposer(); }
+  }
+}
+
+async function submitAssistantTurn() {
+  if (assistant.phase !== 'interview' || assistant.recoveryBlocked) return;
+  const prompt = $('#assistant-prompt').value.trim();
+  if (!prompt) return assistantError('Describe the design you want to draw.');
+  const invocationId = assistant.invocationId;
+  setAssistantPhase('capturing'); assistant.saveStatus = 'Saving…'; syncAssistantComposer();
+  try {
+    if (!magic.session) await magic.open(assistant.snapshot || await currentAssistantSnapshot());
+    const session = await magic.answer(prompt);
+    if (assistant.invocationId !== invocationId) return;
+    assistant.turns = session.turns;
+    $('#assistant-prompt').value = '';
+    assistant.saveStatus = 'Saved locally';
+    await runMagicGeneration({ draw: session.questionCount >= MAGIC_QUESTION_LIMIT });
+  } catch (error) { if (assistant.invocationId === invocationId) showMagicFailure(error); }
+}
+
+async function stopAssistantResponse() {
+  if (!['requestingInterview', 'requestingSuggestion', 'repairing'].includes(assistant.phase)) return;
   const controller = assistant.controller;
+  const invocationId = assistant.invocationId;
+  const client = magic;
   controller?.abort();
   if (assistant.controller === controller) assistant.controller = null;
-  setAssistantPhase('interview');
-  $('#assistant-prompt').focus();
+  try { await client.refresh(); await client.update('suspend'); } catch (error) { if (assistant.invocationId === invocationId) assistantError(error.message); }
+  if (assistant.invocationId !== invocationId) return;
+  setAssistantPhase('interview'); $('#assistant-prompt').focus();
 }
 
 $('#assistant-submit').addEventListener('click', () => {
-  if (assistant.phase === 'requestingInterview') stopAssistantResponse();
+  if (['requestingInterview', 'requestingSuggestion', 'repairing'].includes(assistant.phase)) stopAssistantResponse().catch(showMagicFailure);
   else submitAssistantTurn().catch((error) => assistantError(error.message));
 });
 
@@ -996,15 +1172,37 @@ $('#assistant-prompt').addEventListener('keydown', (event) => {
 });
 
 async function requestAssistantSuggestion() {
-  if (assistant.phase !== 'interview' || !assistant.turns.some((turn) => turn.role === 'assistant')) return;
-  setAssistantPhase('requestingSuggestion'); assistantError();
-  const controller = new AbortController(); assistant.controller?.abort(); assistant.controller = controller;
+  if (!['interview', 'repairableError', 'preview'].includes(assistant.phase)) return;
+  if (!magic.session?.turns.some(turn => turn.role === 'user')) return;
+  if (assistant.proposal) { await magic.update('continue'); assistant.proposal = null; renderProposal(null); }
+  await runMagicGeneration({ draw: true });
+}
+
+async function fixAssistantSuggestion() {
+  if (assistant.phase !== 'repairableError' || !assistant.repairToken) return;
+  setAssistantPhase('repairing');
+  assistantError();
+  const controller = new AbortController();
+  assistant.controller?.abort();
+  assistant.controller = controller;
   try {
     const snapshot = await currentAssistantSnapshot();
-    snapshot.requestId = globalThis.crypto?.randomUUID?.() || `request-${Date.now()}`;
-    assistant.snapshot = snapshot;
-    const result = await api('/api/assistant/proposals', { method: 'POST', headers: { 'content-type': 'application/json' }, signal: controller.signal, body: JSON.stringify({ requestId: snapshot.requestId, prompt: 'Suggest updates from the current invocation context.', snapshot, turns: assistant.turns }) });
+    snapshot.requestId = assistant.snapshot.requestId;
+    const result = await api(`/api/assistant/repairs/${encodeURIComponent(assistant.repairToken)}`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, signal: controller.signal,
+      body: JSON.stringify({ snapshot }),
+    });
     if (assistant.controller !== controller || controller.signal.aborted) return;
+    assistant.snapshot = snapshot;
+    if (!result.proposal) {
+      assistant.repairToken = result.repairToken || null;
+      assistant.diagnostics = result.diagnostics || [];
+      setAssistantPhase('repairableError');
+      renderAssistantRepairError(result);
+      return;
+    }
+    assistant.repairToken = null;
+    assistant.diagnostics = [];
     assistant.proposal = validateProposal(result.proposal, snapshot);
     setAssistantPhase('preview');
     renderProposal(assistant.proposal);
@@ -1014,21 +1212,63 @@ async function requestAssistantSuggestion() {
   } finally { if (assistant.controller === controller) assistant.controller = null; }
 }
 
+async function continueAfterRepairError() {
+  if (assistant.phase !== 'repairableError') return;
+  const summary = assistant.diagnostics.map((diagnostic) => diagnostic.message).join('\n').slice(0, 16 * 1024);
+  if (summary) assistant.turns.push({ role: 'proposalSummary', text: `Rejected suggestion diagnostics:\n${summary}` });
+  await discardAssistantRepair();
+  assistantError();
+  setAssistantPhase('interview');
+  $('#assistant-prompt').focus();
+}
+
+$('#assistant-error').addEventListener('click', (event) => {
+  const button = event.target.closest('button');
+  if (button?.id === 'assistant-fix-suggestion') fixAssistantSuggestion().catch((error) => assistantError(error.message));
+  else if (button?.id === 'assistant-continue-after-error') continueAfterRepairError().catch((error) => assistantError(error.message));
+});
+
 async function continueAssistantInterview() {
   if (!assistant.proposal) return;
-  const proposal = assistant.proposal;
-  setAssistantPhase('opening');
+  const previous = assistant.proposal;
   try {
     await discardExternalProposal();
+    if (magic.session) { const session = await magic.update('continue'); assistant.turns = session.turns; }
+    else assistant.turns.push({ role: 'proposalSummary', text: previous.summary || 'Previous suggestion' });
     assistant.snapshot = await currentAssistantSnapshot();
-    const descriptions = [...proposalGroups(proposal).values()].flat();
-    assistant.turns.push({ role: 'proposalSummary', text: [proposal.summary || 'Suggested changes', ...descriptions].join('\n').slice(0, 16 * 1024) });
-    assistant.proposal = null;
-    renderProposal(null);
-    setAssistantPhase('interview');
+    assistant.proposal = null; renderProposal(null); setAssistantPhase('interview');
     $('#assistant-prompt').focus();
   } catch (error) { assistantError(error.message); setAssistantPhase('preview'); }
 }
+
+$('#assistant-draw').addEventListener('click', () => requestAssistantSuggestion().catch(showMagicFailure));
+$('#assistant-export').addEventListener('click', async () => {
+  let notes = magicNotes(magic.session, $('#assistant-prompt').value || magic.pending);
+  if (!magic.session && magic.scope) { try { notes = await magic.exportNotes() + '\n' + notes; } catch (error) { assistantError(`Stored notes could not be read: ${error.message}. Pending input is included in this export.`); } }
+  const url = URL.createObjectURL(new Blob([notes], { type: 'text/markdown' }));
+  const link = document.createElement('a'); link.href = url; link.download = 'diagram-design-notes.md'; link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+});
+$('#assistant-recover').addEventListener('click', async () => {
+  try {
+    const saved = await magic.refresh();
+    if (saved.recovery) {
+      const before = { ...saved.recovery, diagrams: new Map(saved.recovery.diagrams), documents: new Map(saved.recovery.documents) };
+      for (const [path] of before.diagrams) if (!tabs.has(path)) await openDiagram(path);
+      await rollbackAssistantChange(before, { requireUnchanged: false });
+    }
+    await magic.update('recovered'); assistant.recoveryBlocked = false;
+    assistant.snapshot = await currentAssistantSnapshot();
+    setAssistantPhase('interview'); assistantError('Interrupted drawing recovered. Retry drawing from your saved notes.');
+  } catch (error) { assistantError(`Recovery could not finish: ${error.message}. Export notes before retrying.`); }
+});
+$('#assistant-fresh').addEventListener('click', async () => {
+  try {
+    const session = await magic.fresh(await currentAssistantSnapshot());
+    assistant.turns = session.turns; assistant.proposal = null; renderProposal(null); assistantError();
+    assistant.saveStatus = 'Saved locally'; setAssistantPhase('interview'); $('#assistant-prompt').focus();
+  } catch (error) { showMagicFailure(error); }
+});
 
 $('#assistant-thread').addEventListener('click', (event) => {
   const button = event.target.closest('button');
@@ -1043,6 +1283,7 @@ async function applyAssistantProposal(proposal) {
   for (const path of diagramPaths) {
     const tab = tabs.get(path);
     if (tab) before.diagrams.set(path, (await tab.adapter.saveXML({ format: true })).xml);
+    else { const xml = await readFile(path, true); if (xml) before.diagrams.set(path, xml); }
   }
   const markdownOps = proposal.operations.filter((op) => ['replace_diagram_markdown', 'replace_node_markdown', 'replace_edge_markdown'].includes(op.type));
   for (const operation of markdownOps) {
@@ -1050,15 +1291,29 @@ async function applyAssistantProposal(proposal) {
     const content = await readFile(path, true);
     before.documents.set(path, { content, existed: queue.baseRevision(path) !== 'missing' });
   }
+  let mutationsStarted = false;
   try {
+    if (magic.session && !assistant.submissionId && !runtimeProposal) {
+      before.schematicRevision = (await api('/api/schematic-revision')).revision;
+      await magic.update('before', { recovery: serializableBeforeState(before) });
+    }
+    mutationsStarted = true;
     for (const operation of proposal.operations.filter((op) => op.type === 'create_process' || op.type === 'open_process')) {
+      if (magic.session && !assistant.submissionId && !runtimeProposal && operation.type === 'create_process') {
+        const diagramPath = `${compositionFolderForQualifiedName(operation.qualifiedName)}/main.bpmn`;
+        if (!before.diagrams.has(diagramPath)) {
+          before.createdCompositions.push({ qualifiedName: operation.qualifiedName, diagramPath, revision: null });
+          await magic.update('before', { recovery: serializableBeforeState(before) });
+        }
+      }
       const result = await api('/api/compositions', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'bpmn', qualified_name: operation.qualifiedName }) });
       const wasOpen = tabs.has(result.diagram);
       await openDiagram(result.diagram);
       if (result.created) await readFile(result.documentation);
       if (!wasOpen) before.openedTabs.push(result.diagram);
       if (!before.diagrams.has(result.diagram)) before.diagrams.set(result.diagram, result.created ? null : (await tabs.get(result.diagram).adapter.saveXML({ format: true })).xml);
-      if (result.created) before.createdCompositions.push({ qualifiedName: operation.qualifiedName, diagramPath: result.diagram, revision: null });
+      if (!result.created) before.createdCompositions = before.createdCompositions.filter(item => item.diagramPath !== result.diagram);
+      if (result.created && !before.createdCompositions.some(item => item.diagramPath === result.diagram)) before.createdCompositions.push({ qualifiedName: operation.qualifiedName, diagramPath: result.diagram, revision: null });
     }
     for (const operation of proposal.operations) {
       if (['create_process', 'open_process'].includes(operation.type)) continue;
@@ -1086,9 +1341,10 @@ async function applyAssistantProposal(proposal) {
     before.schematicRevision = (await api('/api/schematic-revision')).revision;
     assistant.lastBeforeState = before;
     $('#assistant-revert').classList.remove('hidden');
+    return before;
   } catch (error) {
-    try { await rollbackAssistantChange(before, { requireUnchanged: false }); }
-    catch (rollbackError) { error.message = `${error.message}; rollback also failed: ${rollbackError.message}`; }
+    try { if (mutationsStarted) await rollbackAssistantChange(before, { requireUnchanged: false }); }
+    catch (rollbackError) { error.rollbackFailed = true; assistant.recoveryBlocked = true; error.message = `${error.message}; rollback also failed: ${rollbackError.message}`; }
     throw error;
   }
 }
@@ -1141,6 +1397,7 @@ async function rollbackAssistantChange(before, { requireUnchanged = true } = {})
   }
 
   for (const composition of [...before.createdCompositions].reverse()) {
+    if (!await readFile(composition.diagramPath, true)) continue;
     const current = await api('/api/composition-revisions', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -1159,26 +1416,55 @@ async function rollbackAssistantChange(before, { requireUnchanged = true } = {})
   }
 }
 
+function serializableBeforeState(before) {
+  return { ...before, diagrams: [...before.diagrams], documents: [...before.documents] };
+}
+function mergeBeforeStates(states) {
+  const merged = createProposalBeforeState(assistant.snapshot.sourceRevision);
+  for (const before of states) {
+    for (const [path, content] of before.diagrams) if (!merged.diagrams.has(path)) merged.diagrams.set(path, content);
+    for (const [path, content] of before.documents) if (!merged.documents.has(path)) merged.documents.set(path, content);
+    merged.createdCompositions.push(...before.createdCompositions); merged.openedTabs.push(...before.openedTabs); merged.processRenames.push(...before.processRenames);
+    merged.schematicRevision = before.schematicRevision;
+  }
+  return merged;
+}
+
 async function approveAssistantChanges(button) {
-  if (assistant.phase !== 'preview' || !assistant.proposal) return;
+  if (assistant.phase !== 'preview' || !assistant.proposal || assistant.recoveryBlocked) return;
+  setAssistantPhase('applying');
   button.disabled = true; assistantError();
+  const states = [];
+  let started = false;
   try {
     const current = await currentAssistantSnapshot();
     const approval = approveProposal(assistant.proposal, assistant.snapshot, current.sourceRevision);
     if (runtimeProposal) await runtimeDecision('approve');
-    await applyAssistantProposal(approval.proposal);
-    if (runtimeProposal) {
-      for (let index = 0; index < 4; index += 1) await runtimeDecision('applied');
-      runtimeProposal = null;
+    if (magic.session && !assistant.submissionId && !runtimeProposal) {
+      await magic.update('apply'); started = true; setAssistantPhase('applying');
+      const outcomes = await applyMagicGroups(approval.proposal, assistant.snapshot.diagramPath,
+        async group => { states.push(await applyAssistantProposal(group)); },
+        async outcomes => { await magic.update('progress', { outcomes }); });
+      if (states.length) assistant.lastBeforeState = mergeBeforeStates(states);
+      await magic.update('outcome', { outcomes });
+      setAssistantPhase('applied');
+      const failed = outcomes.filter(o => o.status !== 'applied');
+      await updateInspector();
+      await closeAssistant({ discardExternal: false });
+      showToast(failed.length ? `${states.length} groups drawn; ${failed.length} groups skipped. Draft notes are saved for retry.` : 'Assistant changes applied. Use Revert assistant change if needed.');
+    } else {
+      await applyAssistantProposal(approval.proposal);
+      if (runtimeProposal) { for (let index = 0; index < 4; index += 1) await runtimeDecision('applied'); runtimeProposal = null; }
+      setAssistantPhase('applied');
+      await dismissSubmittedProposal(); await updateInspector(); await closeAssistant({ discardExternal: false }); showToast('Assistant changes applied. Use Revert assistant change if needed.');
     }
-    await dismissSubmittedProposal();
-    await updateInspector();
-    await closeAssistant({ discardExternal: false }); showToast('Assistant changes applied. Use diagram undo or Revert assistant change if needed.');
   } catch (error) {
+    if (states.length) assistant.lastBeforeState = mergeBeforeStates(states);
     if (runtimeProposal) { try { await runtimeDecision('failed', error.message); } catch {} }
-    assistantError(error.message);
-  }
-  finally { button.disabled = false; }
+    if (started && !assistant.recoveryBlocked) { try { await magic.update('failed', { text: error.message }); } catch { assistant.recoveryBlocked = true; } }
+    assistant.proposal = null; renderProposal(null);
+    setAssistantPhase('interview'); assistantError(`${error.message}. Saved notes are retained.`);
+  } finally { button.disabled = false; syncAssistantComposer(); }
 }
 
 $('#assistant-revert').addEventListener('click', async () => {
@@ -1199,7 +1485,8 @@ function validateAuthoredElementName(tab, element, value) {
   const authoredName = String(value || '').trim();
   const reusable = tab.adapter.isComposable(element);
   if (tab.adapter.kind === 'cmmn') {
-    resolveCmmnElementName(authoredName, { packageName: tab.adapter.diagramName(tab.path), reusable });
+    if (['cmmn:Case', 'cmmn:CasePlanModel', 'cmmn:CaseTask'].includes(tab.adapter.businessType(element))) return validatePackageName(authoredName);
+    resolveCmmnElementName(authoredName, { packageName: tab.adapter.diagramName(tab.path, element), reusable });
   } else {
     resolveBpmnElementName(authoredName, { diagramPath: tab.path, reusable });
   }
@@ -1289,12 +1576,24 @@ $('#node-status').addEventListener('change', (event) => {
 async function openElementComposition(element = selectedElement) {
   try {
     const originPath = activeTab.path;
+    if (!activeTab?.adapter.isComposable(element)) return;
+    const packageNode = activeTab.adapter.kind === 'cmmn' && activeTab.adapter.businessType(element) === 'cmmn:CaseTask';
     if (!activeTab.adapter.elementName(element)) {
-      const name = await requestProcessName(element);
+      const name = packageNode ? await requestCmmnPackageName() : await requestProcessName(element);
+      if (packageNode && name) activeTab.adapter.updateName(element, name);
       if (!name) return;
     }
+    if (packageNode) {
+      const packageName = validatePackageName(activeTab.adapter.elementName(element));
+      const targetPath = cmmnPathForPackageName(packageName);
+      if (targetPath === originPath) return;
+      await flushDiagram(activeTab);
+      const result = await api('/api/compositions', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'cmmn', package_name: packageName }) });
+      await openDiagram(result.diagram, originPath);
+      return;
+    }
     const qualifiedName = activeTab.adapter.kind === 'cmmn'
-      ? resolveCmmnElementName(activeTab.adapter.elementName(element), { packageName: activeTab.adapter.diagramName(activeTab.path), reusable: true })
+      ? resolveCmmnElementName(activeTab.adapter.elementName(element), { packageName: activeTab.adapter.diagramName(activeTab.path, element), reusable: true })
       : (compositionPathFor(element, activeTab.path), qualifiedSymbolFor(element, { diagramPath: activeTab.path }));
     const result = await api('/api/compositions', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'bpmn', qualified_name: qualifiedName }) });
     await openDiagram(result.diagram, activeTab.adapter.kind === 'cmmn' ? originPath : null);
@@ -1331,7 +1630,7 @@ function requestCmmnPackageName() {
   if (pendingProcessName) closeProcessNameDialog();
   $('#process-name-modal .eyebrow').textContent = 'Business anchor';
   $('#process-name-title').textContent = 'Name this CMMN package';
-  $('#process-name-modal p').textContent = 'Enter a dot-separated package Name. The CMMN business anchor is stored as main.cmmn in that package folder.';
+  $('#process-name-modal p').textContent = 'Enter a dot-separated package Name for this external Case Task. Its child document is stored as main.cmmn in that package folder.';
   $('#process-name-form button[type="submit"]').textContent = 'Open CMMN anchor';
   $('#process-name-input').value = '';
   $('#process-name-input').placeholder = 'package.subpackage';
@@ -1348,7 +1647,7 @@ $('#process-name-form').addEventListener('submit', (event) => {
   try {
     const name = $('#process-name-input').value.trim();
     if (pendingProcessName.mode === 'cmmn-package') validatePackageName(name);
-    else if (pendingProcessName.adapter?.kind === 'cmmn') resolveCmmnElementName(name, { packageName: pendingProcessName.adapter.diagramName(pendingProcessName.diagramPath), reusable: true });
+    else if (pendingProcessName.adapter?.kind === 'cmmn') resolveCmmnElementName(name, { packageName: pendingProcessName.adapter.diagramName(pendingProcessName.diagramPath, pendingProcessName.element), reusable: true });
     else resolveBpmnElementName(name, { diagramPath: pendingProcessName.diagramPath, reusable: true });
     pendingProcessName.adapter?.updateName(pendingProcessName.element, name);
     closeProcessNameDialog(name);
@@ -1361,14 +1660,26 @@ $('#process-name-cancel').addEventListener('click', () => closeProcessNameDialog
 $('#process-name-modal').addEventListener('click', (event) => { if (event.target === $('#process-name-modal')) closeProcessNameDialog(); });
 document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && !$('#process-name-modal').classList.contains('hidden')) closeProcessNameDialog(); });
 
-$('#new-cmmn').addEventListener('click', async () => {
-  try {
-    const packageName = await requestCmmnPackageName();
-    if (!packageName) return;
-    const result = await api('/api/compositions', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'cmmn', package_name: packageName }) });
-    await openDiagram(result.diagram);
-  } catch (error) { showToast(error.message); }
-});
+function ensureCmmnPackageNode(anchor, packageName) {
+  const modeler = anchor.modeler;
+  const elements = modeler.get('elementRegistry').getAll();
+  const existing = elements.find((element) =>
+    !element.labelTarget && anchor.adapter.businessType(element) === 'cmmn:CaseTask' && anchor.adapter.elementName(element) === packageName);
+  if (existing) return existing;
+  const parent = elements.find((element) => !element.labelTarget && anchor.adapter.businessType(element) === 'cmmn:CasePlanModel');
+  if (!parent) throw new Error('The main CMMN requires an inline case to hold package links');
+  const shape = modeler.get('elementFactory').createPlanItemShape('cmmn:CaseTask');
+  const siblings = elements.filter((element) => element.parent === parent && !element.labelTarget && !element.waypoints);
+  const x = Math.max(parent.x + 40, ...siblings.map((element) => element.x + element.width + 30));
+  const y = parent.y + 70;
+  if (x + shape.width + 30 > parent.x + parent.width || y + shape.height + 30 > parent.y + parent.height) {
+    modeler.get('modeling').resizeShape(parent, { x: parent.x, y: parent.y, width: Math.max(parent.width, x + shape.width + 30 - parent.x), height: Math.max(parent.height, y + shape.height + 30 - parent.y) });
+  }
+  const node = modeler.get('modeling').createShape(shape, { x: x + shape.width / 2, y: y + shape.height / 2 }, parent);
+  anchor.adapter.updateName(node, packageName);
+  anchor.adapter.updateLabel(node, packageName);
+  return node;
+}
 
 $('#return-to-anchor').addEventListener('click', () => {
   const origin = activeTab?.originPath ? tabs.get(activeTab.originPath) : null;
@@ -1432,6 +1743,68 @@ $('#toggle-markdown').addEventListener('click', async () => {
 });
 $('#markdown-source').addEventListener('input', scheduleMarkdownSave);
 
+function syncHistoryControls() {
+  const stack = activeTab?.modeler.get('commandStack');
+  const busy = activeTab?.deletionBusy || activeTab?.deletionUncertain;
+  $('#undo-model').disabled = !stack?.canUndo() || busy;
+  $('#redo-model').disabled = !stack?.canRedo() || busy;
+}
+$('#undo-model').addEventListener('click', () => activeTab?.modeler.get('commandStack').undo());
+$('#redo-model').addEventListener('click', () => activeTab?.modeler.get('commandStack').redo());
+document.addEventListener('keydown', event => {
+  if (!activeTab || event.target.closest?.('input,textarea,select,[contenteditable="true"],dialog')) return;
+  if (document.querySelector('dialog[open]') || !$('#assistant-modal').classList.contains('hidden')) return;
+  const key = event.key.toLowerCase(), modifier = event.metaKey || event.ctrlKey;
+  const stack = activeTab.modeler.get('commandStack');
+  if (modifier && (key === 'z' || key === 'y')) {
+    event.preventDefault(); event.stopImmediatePropagation();
+    if (key === 'y' || event.shiftKey) stack.redo(); else stack.undo();
+    syncHistoryControls();
+  } else if (!modifier && (key === 'delete' || key === 'backspace')) {
+    const selection = activeTab.modeler.get('selection').get();
+    if (selection.length) { event.preventDefault(); event.stopImmediatePropagation(); activeTab.modeler.get('modeling').removeElements(selection); }
+  }
+}, true);
+
+async function flushAllDeletionEdits() {
+  for (const tab of tabs.values()) await flushDiagram(tab);
+  await flushMarkdown();
+  await queue.waitForAll();
+}
+
+async function reconcileReferenceDeletion(journal, restoring = false) {
+  const contents = restoring ? journal.before : journal.after;
+  clearTimeout(markdownTimer); markdownTimer = null;
+  for (const [path,content] of Object.entries(contents)) {
+    if (path === '@discovery') continue;
+    if (content === null) queue.setBaseRevision(path, 'missing');
+    queue.setBaseContent(path, content || '');
+    // Obtain the server's authored revision (Markdown headers are derived metadata).
+    if (content !== null) await readFile(path);
+    const tab = tabs.get(path);
+    if (tab) {
+      clearTimeout(tab.diagramTimer); tab.diagramTimer = null;
+      if (content === null) await discardTab(tab);
+      else if (path !== journal.source || !tab.deletionBusy) await importTabXML(tab, content);
+    }
+  }
+  selectedElement = null;
+  await updateInspector();
+  showToast(restoring ? 'Removal restored.' : 'References removed. Documentation retained or archived as selected.');
+}
+
+$('#reference-library').addEventListener('click', () => openReferenceLibrary({
+  api, openDiagram, showError: showToast, beforeRestore: flushAllDeletionEdits,
+  restored: journal => reconcileReferenceDeletion(journal, true),
+  showPackage: async (source,target) => {
+    await flushAllDeletionEdits();
+    await api('/api/reference-discovery/show', { method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({source,target}) });
+    await openDiagram(source);
+    ensureCmmnPackageNode(tabs.get(source), packageNameForCmmnPath(target));
+    await flushDiagram(tabs.get(source));
+  },
+}));
+
 async function initialize() {
   document.title = 'Software Schematic';
   try {
@@ -1441,17 +1814,27 @@ async function initialize() {
   } catch {}
   assistantCapabilities = await api('/api/assistant/capabilities');
   if (assistantCapabilities.version !== ASSISTANT_SCHEMA_VERSION) throw new Error('Diagram assistant capability version is incompatible');
+  if (assistantCapabilities.digest !== DIAGRAM_OPERATION_REGISTRY.digest) throw new Error('Diagram assistant capability manifest does not match the editor');
   const localOperations = Object.keys(DIAGRAM_OPERATION_REGISTRY.operations).sort();
   const remoteOperations = Object.keys(assistantCapabilities.operations || {}).sort();
   if (JSON.stringify(localOperations) !== JSON.stringify(remoteOperations)) throw new Error('Diagram assistant operation registry does not match the editor');
-  projectAnchorPath = selectProjectAnchor(await api('/api/diagrams'));
+  const diagramPaths = await api('/api/diagrams');
+  projectAnchorPath = selectProjectAnchor(diagramPaths);
   await openDiagram(projectAnchorPath);
+  const anchor = tabs.get(projectAnchorPath);
+  if (anchor.adapter.kind === 'cmmn') {
+    const suppressed = await api('/api/reference-discovery');
+    for (const path of diagramPaths.filter((path) => path !== projectAnchorPath && path.endsWith('/main.cmmn') && !suppressed.some(([source,target]) => source === projectAnchorPath && target === path))) {
+      ensureCmmnPackageNode(anchor, packageNameForCmmnPath(path));
+    }
+    await flushDiagram(anchor);
+  }
   const inbox = await api('/api/assistant/inbox');
-  if (inbox.length) await reviewSubmittedProposal(inbox[0]);
+  if (inbox.length) offerAssistantReview(() => reviewSubmittedProposal(inbox[0]));
   if (daemon) {
     const proposals = await api(runtimePath('/api/runtime/proposals'));
-    const pending = proposals.find((proposal) => !['published', 'rejected', 'cancelled', 'conflicted', 'failed', 'rolledBack'].includes(proposal.state));
-    if (pending) await reviewRuntimeProposal(pending);
+    const pending = proposals.find((proposal) => proposal.state === 'awaitingReview');
+    if (pending) offerAssistantReview(() => reviewRuntimeProposal(pending));
     await pollRuntime();
   }
 }

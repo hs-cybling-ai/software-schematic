@@ -22,7 +22,7 @@ describe('browser workspace contract', () => {
     expect(main).toContain('imported = await adapter.importXML(xml)');
     expect(main).toContain('hydrateNodeStatuses(tab)');
     expect(main.match(/adapter\.importXML\(/g)).toHaveLength(1);
-    expect(main.match(/importTabXML\(/g)).toHaveLength(4);
+    expect(main.match(/importTabXML\(/g)).toHaveLength(5);
     expect(statusRendering).toContain('const imported = await tab.adapter.importXML(xml)');
     expect(statusRendering).toContain('hydrateNodeStatuses(tab)');
   });
@@ -65,16 +65,16 @@ describe('browser workspace contract', () => {
 
   it('opens chat-originated proposals in the shared preview and revalidates before approval', () => {
     expect(main).toContain("api('/api/assistant/inbox')");
-    expect(main).toContain('await reviewSubmittedProposal(inbox[0])');
+    expect(main).toContain('offerAssistantReview(() => reviewSubmittedProposal(inbox[0]))');
     expect(main).toContain('assistant.proposal = validateProposal(submission.proposal, snapshot)');
     expect(main).toContain('approveProposal(assistant.proposal, assistant.snapshot, current.sourceRevision)');
     expect(main).toContain("api('/api/assistant/inbox-dismissals'");
   });
 
-  it('uses fresh two-phase assistant invocations with explicit suggestion generation', () => {
+  it('uses durable object-scoped magic invocations with bounded automatic drawing', () => {
     for (const id of ['assistant-thread', 'assistant-transcript', 'assistant-prompt', 'assistant-submit', 'assistant-preview', 'assistant-close']) expect(html).toContain(`id="${id}"`);
-    expect(main).toContain("api('/api/assistant/conversations'");
-    expect(main).toContain("api('/api/assistant/proposals'");
+    expect(main).toContain('await magic.answer(prompt)');
+    expect(main).toContain('session.questionCount >= MAGIC_QUESTION_LIMIT');
     expect(main).toContain("setAssistantPhase('interview')");
     expect(main).toContain("setAssistantPhase('preview')");
     expect(main).toContain("role: 'proposalSummary'");
@@ -110,10 +110,10 @@ describe('browser workspace contract', () => {
   });
 
   it('places suggestion actions under responses and proposals inline in outlined cards', () => {
-    expect(main).toContain("suggest.innerHTML = '<i data-lucide=\"sparkles\"></i><span>Suggest changes</span>'");
+    expect(main).toContain("suggest.innerHTML = '<i data-lucide=\"sparkles\"></i><span>Draw now</span>'");
     expect(main).toContain("title.textContent = 'Suggested updates'");
     expect(main).toContain("actions.className = 'assistant-preview-actions'");
-    expect(main).toContain("continueButton.textContent = 'Continue interview'");
+    expect(main).toContain("continueButton.textContent = 'Refine changes'");
     expect(main).toContain("approveButton.textContent = 'Approve changes'");
     expect(css).toMatch(/\.assistant-preview\s*\{[^}]*border:\s*1px solid/);
     expect(css).toContain('.assistant-response-actions');
@@ -168,7 +168,7 @@ describe('browser workspace contract', () => {
     expect(html).toContain('id="process-name-modal"');
     expect(html).toContain('id="process-name-input"');
     expect(html).toContain('placeholder="Process"');
-    expect(main).toContain('const name = await requestProcessName(element)');
+    expect(main).toContain('const name = packageNode ? await requestCmmnPackageName() : await requestProcessName(element)');
     expect(main).toContain('resolveCmmnElementName(name');
     expect(main).toContain('resolveBpmnElementName(name');
     expect(main).toContain('pendingProcessName.adapter?.updateName');
@@ -196,7 +196,7 @@ describe('browser workspace contract', () => {
     expect(main).toContain('await flushDiagram(tab)');
     expect(main).toContain('tab.adapter.destroy()');
     expect(main).toContain('tab.nodeStatuses.clear()');
-    expect(main).toContain("projectAnchorPath = selectProjectAnchor(await api('/api/diagrams'))");
+    expect(main).toContain("projectAnchorPath = selectProjectAnchor(diagramPaths)");
     expect(saveStatus).toContain("Saved; graph updated");
     expect(saveStatus).toContain("Saved; MCP not running");
     expect(saveStatus).toContain("Saved; graph update failed");
@@ -204,7 +204,7 @@ describe('browser workspace contract', () => {
   });
 
   it('adds CMMN as a lazy business-anchor adapter with local composition controls', () => {
-    expect(html).toContain('id="new-cmmn"');
+    expect(html).not.toContain('id="new-cmmn"');
     expect(html).toContain('id="return-to-anchor"');
     expect(main).toContain("cmmn: [cmmnAssistantModule]");
     expect(main).toContain("kind: 'cmmn', package_name: packageName");
@@ -259,9 +259,20 @@ describe('browser workspace contract', () => {
     for (const operation of [
       'replace_node_type', 'update_node_label', 'update_node_name', 'set_node_status', 'set_process_reference',
       'create_process', 'open_process', 'rename_process', 'add_flow_node', 'connect_sequence_flow',
-      'add_participant', 'connect_message_flow', 'move_element', 'remove_element', 'disconnect_flow',
+      'add_participant', 'connect_message_flow', 'add_bpmn_element', 'connect_bpmn', 'update_bpmn_properties', 'move_element', 'remove_element', 'disconnect_flow',
       'add_plan_item', 'connect_cmmn', 'replace_diagram_markdown', 'replace_node_markdown', 'replace_edge_markdown',
     ]) expect(`${main}\n${assistantProtocol}`).toContain(`'${operation}'`);
+  });
+
+  it('offers an accessible repair path without exposing an invalid approval', () => {
+    expect(html).toContain('id="assistant-error" class="assistant-error hidden" role="alert" tabindex="-1"');
+    expect(main).toContain("setAssistantPhase('repairableError')");
+    expect(main).toContain("setAssistantPhase('repairing')");
+    expect(main).toContain("fix.textContent = 'Fix suggestion'");
+    expect(main).toContain("continueButton.textContent = 'Refine changes'");
+    expect(main).toContain('/api/assistant/repairs/');
+    expect(main).toContain('/api/assistant/repair-dismissals');
+    expect(main).toContain('if (!result.proposal)');
   });
 
   it('cleans up a partially initialized modeler when diagram import fails', () => {

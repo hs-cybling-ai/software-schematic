@@ -1,12 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import { approveProposal, assistantComposerIntent, assessInterviewCoverage, assertRevertRevision, buildContextSnapshot, buildEndpointAnnotations, createInterviewState, createProposalBeforeState, describeOperation, DIAGRAM_OPERATION_REGISTRY, executeModelerOperation, INTERVIEW_TOPICS, isAssistantEligible, normalizeAssistantPath, proposalGroups, recordInterviewAnswers, stableRevision, validateProposal } from '../src/assistant.js';
+import capabilityManifest from '../src/assistant-capabilities.json';
 
 function modeler(nodes = []) {
   return { get(name) { if (name === 'elementRegistry') return { getAll: () => nodes }; throw new Error(name); } };
 }
 
 function snapshot() {
-  return { version: '2.0', requestId: 'r1', sourceRevision: 'rev', diagramPath: 'main.bpmn', processName: null, graph: { nodes: [{ id: 'Task_1', type: 'bpmn:Task', name: 'sales.Order#work', label: 'Work', status: 'open' }], flows: [] } };
+  return { version: '3.0', requestId: 'r1', sourceRevision: 'rev', diagramPath: 'main.bpmn', processName: null, graph: { nodes: [{ id: 'Task_1', type: 'bpmn:Task', name: 'sales.Order#work', label: 'Work', status: 'open' }], flows: [] } };
 }
 
 describe('assistant contracts', () => {
@@ -64,7 +65,7 @@ describe('assistant contracts', () => {
 
   it('rejects malformed, unsupported, duplicate, escaped, locked, and stale plans', () => {
     const base = snapshot();
-    const plan = { version: '2.0', requestId: 'r1', sourceRevision: 'rev', summary: 'Change', operations: [] };
+    const plan = { version: '3.0', requestId: 'r1', sourceRevision: 'rev', summary: 'Change', operations: [] };
     expect(validateProposal(plan, base)).toBe(plan);
     expect(() => validateProposal({ ...plan, operations: [{ type: 'shell' }] }, base)).toThrow(/Unsupported/);
     expect(() => validateProposal({ ...plan, operations: [{ type: 'update_node_label', nodeId: 'Task_1', label: 'No', rawXml: '<bpmn />' }] }, base)).toThrow(/raw diagram XML/);
@@ -85,7 +86,7 @@ describe('assistant contracts', () => {
     const base = snapshot();
     base.scope = 'node'; base.primaryElementId = 'Task_1'; base.primaryNodeId = 'Task_1'; base.diagramKind = 'bpmn';
     base.graph.nodes.push({ id: 'Task_2', type: 'bpmn:Task', name: 'sales.Order#peer', label: 'Peer', status: 'open' });
-    const selected = { version: '2.0', requestId: 'r1', sourceRevision: 'rev', summary: 'Focus', operations: [
+    const selected = { version: '3.0', requestId: 'r1', sourceRevision: 'rev', summary: 'Focus', operations: [
       { type: 'update_node_label', diagramPath: 'main.bpmn', nodeId: 'Task_1', label: 'Focused work' },
     ] };
     expect(validateProposal(selected, base)).toBe(selected);
@@ -113,12 +114,12 @@ describe('assistant contracts', () => {
   });
 
   it('advertises executable structured operations and validates an S3 collaboration proposal', () => {
-    expect(DIAGRAM_OPERATION_REGISTRY.version).toBe('2.0');
+    expect(DIAGRAM_OPERATION_REGISTRY.version).toBe('3.0');
     for (const capability of Object.values(DIAGRAM_OPERATION_REGISTRY.operations)) {
       expect(capability).toMatchObject({ preview: true, apply: true, undo: true, rollback: true });
     }
     const base = snapshot(); base.diagramKind = 'bpmn';
-    const plan = { version: '2.0', requestId: 'r1', sourceRevision: 'rev', summary: 'Add S3 collaboration', operations: [
+    const plan = { version: '3.0', requestId: 'r1', sourceRevision: 'rev', summary: 'Add S3 collaboration', operations: [
       { type: 'add_participant', diagramPath: 'main.bpmn', participantId: 'Participant_S3', label: 'Amazon S3', x: 500, y: 420 },
       { type: 'connect_message_flow', diagramPath: 'main.bpmn', flowId: 'MessageFlow_Save', sourceId: 'Task_1', targetId: 'Participant_S3', label: 'putObject' },
       { type: 'replace_edge_markdown', diagramPath: 'main.bpmn', edgeId: 'MessageFlow_Save', markdown: '# putObject\n\nProducer: save data\nConsumer: S3\nPayload: object bytes and key.' },
@@ -144,6 +145,9 @@ describe('assistant contracts', () => {
       connect_sequence_flow: { sourceId: 'Task_1', targetId: 'Task_2' },
       add_participant: { participantId: 'Participant_S3', label: 'Amazon S3' },
       connect_message_flow: { sourceId: 'Task_1', targetId: 'Participant_S3', label: 'putObject' },
+      add_bpmn_element: { elementId: 'Receive_1', bpmnType: 'bpmn:ReceiveTask', properties: { name: 'Receive request' } },
+      connect_bpmn: { connectionId: 'Association_1', bpmnType: 'bpmn:Association', sourceId: 'Task_1', targetId: 'Note_1' },
+      update_bpmn_properties: { elementId: 'Task_1', properties: { name: 'Updated work' } },
       move_element: { elementId: 'Task_1', x: 100, y: 200 },
       remove_element: { elementId: 'Task_1' },
       disconnect_flow: { flowId: 'Flow_1' },
@@ -158,9 +162,71 @@ describe('assistant contracts', () => {
     expect(() => describeOperation({ type: 'missing_executor' })).toThrow(/Unsupported operation preview/);
   });
 
+  it('derives broad standard BPMN coverage from one manifest', () => {
+    expect(DIAGRAM_OPERATION_REGISTRY.digest).toBe(capabilityManifest.digest);
+    const shapes = new Set(capabilityManifest.bpmn.shapes.map((entry) => entry.type));
+    for (const type of ['bpmn:ReceiveTask', 'bpmn:SendTask', 'bpmn:ScriptTask', 'bpmn:BusinessRuleTask', 'bpmn:BoundaryEvent', 'bpmn:Lane', 'bpmn:DataObjectReference', 'bpmn:TextAnnotation']) {
+      expect(shapes.has(type)).toBe(true);
+      expect(isAssistantEligible({ businessObject: { $type: type } })).toBe(true);
+    }
+    const base = snapshot(); base.diagramKind = 'bpmn';
+    const plan = { version: '3.0', requestId: 'r1', sourceRevision: 'rev', summary: 'Receive request', operations: [
+      { type: 'add_bpmn_element', diagramPath: 'main.bpmn', elementId: 'Receive_1', bpmnType: 'bpmn:ReceiveTask', parentId: null, attachToId: null, properties: { name: 'Receive request' }, eventDefinitions: [], x: 220, y: 180, isExpanded: null },
+      { type: 'replace_node_markdown', diagramPath: 'main.bpmn', nodeId: 'Receive_1', markdown: '# Receive request\n\nWait for the correlated request.' },
+    ] };
+    expect(validateProposal(plan, base)).toBe(plan);
+    expect(() => validateProposal({ ...plan, operations: [{ ...plan.operations[0], bpmnType: 'vendor:MagicTask' }] }, base)).toThrow(/non-standard/);
+    expect(() => validateProposal({ ...plan, operations: [{ type: 'update_bpmn_properties', diagramPath: 'main.bpmn', elementId: 'Task_1', properties: { apiKey: 'secret' } }] }, base)).toThrow(/not allowed/);
+  });
+
+  it('routes every generated BPMN shape and connection through generic modeler services', () => {
+    const registry = new Map([
+      ['Task_1', { id: 'Task_1', businessObject: { $type: 'bpmn:Task' } }],
+      ['Task_2', { id: 'Task_2', businessObject: { $type: 'bpmn:Task' } }],
+      ['Participant_1', { id: 'Participant_1', businessObject: { $type: 'bpmn:Participant' } }],
+    ]);
+    const root = { id: 'Process_1' };
+    const elementFactory = {
+      createShape: vi.fn((attrs) => ({ ...attrs })),
+      createParticipantShape: vi.fn((attrs) => ({ ...attrs })),
+    };
+    const modeling = {
+      createShape: vi.fn((shape) => { registry.set(shape.id, shape); return shape; }),
+      updateProperties: vi.fn(),
+      connect: vi.fn((source, target, attrs) => ({ ...attrs, source, target })),
+    };
+    const services = {
+      elementRegistry: { get: (id) => registry.get(id) },
+      elementFactory,
+      modeling,
+      canvas: { getRootElement: () => root },
+      bpmnFactory: { create: (type) => ({ $type: type }) },
+    };
+    const tab = { modeler: { get: (name) => services[name] } };
+
+    for (const [index, descriptor] of capabilityManifest.bpmn.shapes.entries()) {
+      const elementId = `Generated_${index}`;
+      expect(executeModelerOperation({
+        type: 'add_bpmn_element', elementId, bpmnType: descriptor.type,
+        parentId: descriptor.parent === 'participantOrLane' ? 'Participant_1' : null,
+        attachToId: descriptor.parent === 'activity' ? 'Task_1' : null,
+        properties: { name: descriptor.type }, eventDefinitions: [], x: 100 + index, y: 200,
+      }, tab)).toBe(true);
+      expect(registry.has(elementId)).toBe(true);
+    }
+    for (const [index, descriptor] of capabilityManifest.bpmn.connections.entries()) {
+      expect(executeModelerOperation({
+        type: 'connect_bpmn', connectionId: `GeneratedConnection_${index}`,
+        bpmnType: descriptor.type, sourceId: 'Task_1', targetId: 'Task_2', properties: {},
+      }, tab)).toBe(true);
+    }
+    expect(modeling.createShape).toHaveBeenCalledTimes(capabilityManifest.bpmn.shapes.length);
+    expect(modeling.connect).toHaveBeenCalledTimes(capabilityManifest.bpmn.connections.length);
+  });
+
   it('shares approval, modeler execution, and revert guards with the browser', () => {
     const base = snapshot();
-    const plan = { version: '2.0', requestId: 'r1', sourceRevision: 'rev', summary: 'Rename', operations: [{ type: 'update_node_label', diagramPath: 'main.bpmn', nodeId: 'Task_1', label: 'Save data' }] };
+    const plan = { version: '3.0', requestId: 'r1', sourceRevision: 'rev', summary: 'Rename', operations: [{ type: 'update_node_label', diagramPath: 'main.bpmn', nodeId: 'Task_1', label: 'Save data' }] };
     expect(approveProposal(plan, base, 'rev').proposal).toBe(plan);
     expect(() => approveProposal(plan, base, 'newer')).toThrow(/stale/);
     expect(() => assertRevertRevision('accepted', 'newer')).toThrow(/changed after this assistant proposal/);
@@ -224,7 +290,7 @@ describe('assistant contracts', () => {
   it('validates move, removal, disconnection, and edge annotation operations', () => {
     const base = snapshot(); base.diagramKind = 'bpmn';
     base.graph.flows.push({ id: 'Flow_1', type: 'bpmn:SequenceFlow', name: null, label: '', status: 'open', source: 'Task_1', target: 'Task_1' });
-    const plan = { version: '2.0', requestId: 'r1', sourceRevision: 'rev', summary: 'Refine layout', operations: [
+    const plan = { version: '3.0', requestId: 'r1', sourceRevision: 'rev', summary: 'Refine layout', operations: [
       { type: 'move_element', diagramPath: 'main.bpmn', elementId: 'Task_1', x: 300, y: 180 },
       { type: 'replace_edge_markdown', diagramPath: 'main.bpmn', edgeId: 'Flow_1', markdown: '# Transfer\nConfirmed delivery.' },
       { type: 'disconnect_flow', diagramPath: 'main.bpmn', flowId: 'Flow_1' },
@@ -239,7 +305,7 @@ describe('assistant contracts', () => {
   it('requires activity and event details in owned Markdown instead of labels', () => {
     const base = snapshot(); base.diagramKind = 'bpmn';
     const event = { type: 'add_flow_node', diagramPath: 'main.bpmn', nodeId: 'Event_ObjectStored', bpmnType: 'bpmn:StartEvent', name: 'sales.Order#objectStored', label: 'Object stored', x: 120, y: 180 };
-    const documented = { version: '2.0', requestId: 'r1', sourceRevision: 'rev', summary: 'Add event', operations: [
+    const documented = { version: '3.0', requestId: 'r1', sourceRevision: 'rev', summary: 'Add event', operations: [
       event,
       { type: 'replace_node_markdown', diagramPath: 'main.bpmn', nodeId: 'Event_ObjectStored', markdown: '# Object stored\n\nTrigger: S3 object-created notification\nCorrelation: object key\nDelivery: at least once\nIdempotency: deduplicate by event ID.' },
     ] };
@@ -249,11 +315,11 @@ describe('assistant contracts', () => {
 
   it('validates bounded CMMN plan-item, connection, and Process Task operations', () => {
     const base = {
-      version: '2.0', requestId: 'r1', sourceRevision: 'rev', diagramPath: 'cybling/main.cmmn', diagramKind: 'cmmn', packageName: 'cybling',
+      version: '3.0', requestId: 'r1', sourceRevision: 'rev', diagramPath: 'cybling/main.cmmn', diagramKind: 'cmmn', packageName: 'cybling',
       graph: { nodes: [{ id: 'PlanItem_Need', type: 'cmmn:HumanTask', name: 'cybling#captureNeed', label: 'Capture need', status: 'open' }], flows: [] },
     };
     const plan = {
-      version: '2.0', requestId: 'r1', sourceRevision: 'rev', summary: 'Trace need to design', operations: [
+      version: '3.0', requestId: 'r1', sourceRevision: 'rev', summary: 'Trace need to design', operations: [
         { type: 'add_plan_item', diagramPath: 'cybling/main.cmmn', nodeId: 'PlanItem_Birth', cmmnType: 'cmmn:ProcessTask', name: 'cybling.sdk.Birth', label: 'Birth design' },
         { type: 'replace_node_markdown', diagramPath: 'cybling/main.cmmn', nodeId: 'PlanItem_Birth', markdown: '# Birth design\n\nTrace the need into its BPMN design.' },
         { type: 'connect_cmmn', diagramPath: 'cybling/main.cmmn', connectionId: 'Association_Birth', sourceId: 'PlanItem_Need', targetId: 'PlanItem_Birth' },

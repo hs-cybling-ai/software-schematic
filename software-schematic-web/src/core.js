@@ -157,9 +157,8 @@ export function resolveBpmnElementName(value, { diagramPath = ROOT_DIAGRAM_PATH,
 
 export function resolveCmmnElementName(value, { packageName = '', reusable = false } = {}) {
   const name = String(value || '').trim();
-  const parentPackage = validatePackageName(packageName);
-  if (reusable) return name.includes('.') ? validateQualifiedProcessName(name) : qualifiedProcessName(parentPackage, name);
-  return name.includes('#') ? validateCmmnElementName(name) : `${parentPackage}#${validateMemberName(name)}`;
+  if (reusable) return name.includes('.') ? validateQualifiedProcessName(name) : qualifiedProcessName(packageName, name);
+  return name.includes('#') ? validateCmmnElementName(name) : `${validatePackageName(packageName)}#${validateMemberName(name)}`;
 }
 
 export function qualifiedSymbolFor(element, { diagramPath = ROOT_DIAGRAM_PATH, diagramProcessName = '', packageName = '' } = {}) {
