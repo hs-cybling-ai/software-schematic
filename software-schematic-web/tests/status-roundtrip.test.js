@@ -9,7 +9,7 @@ const parse = (moddle, xml) => new Promise((resolve, reject) => moddle.fromXML(x
 const serialize = (moddle, definitions) => new Promise((resolve, reject) => moddle.toXML(definitions, { format: true }, (error, xml) => error ? reject(error) : resolve(xml)));
 
 describe('Implementation Status XML', () => {
-  for (const status of ['new', 'modify', 'locked']) {
+  for (const status of ['open', 'in-progress', 'closed']) {
     it(`round-trips BPMN ${status}`, async () => {
       const moddle = new BpmnModdle({ ssw: bpmnSsw });
       const { rootElement: definitions } = await moddle.fromXML(`<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:ssw="https://software-schematic.dev/schema/bpmn"><bpmn:process id="Process_1"><bpmn:task id="Task_1" ssw:implementationStatus="${status}"/></bpmn:process></bpmn:definitions>`);
@@ -21,29 +21,29 @@ describe('Implementation Status XML', () => {
     });
   }
 
-  it('round-trips CMMN status and removes default open metadata', async () => {
+  it('round-trips CMMN status and removes default closed metadata', async () => {
     const moddle = new CmmnModdle({ ssw: cmmnSsw });
-    const definitions = await parse(moddle, '<cmmn:definitions xmlns:cmmn="http://www.omg.org/spec/CMMN/20151109/MODEL" xmlns:ssw="https://software-schematic.dev/schema/cmmn"><cmmn:case id="Case_1"><cmmn:casePlanModel id="Plan_1"><cmmn:task id="TaskDef_1"/><cmmn:planItem id="Item_1" definitionRef="TaskDef_1" ssw:implementationStatus="modify"/></cmmn:casePlanModel></cmmn:case></cmmn:definitions>');
+    const definitions = await parse(moddle, '<cmmn:definitions xmlns:cmmn="http://www.omg.org/spec/CMMN/20151109/MODEL" xmlns:ssw="https://software-schematic.dev/schema/cmmn"><cmmn:case id="Case_1"><cmmn:casePlanModel id="Plan_1"><cmmn:task id="TaskDef_1"/><cmmn:planItem id="Item_1" definitionRef="TaskDef_1" ssw:implementationStatus="in-progress"/></cmmn:casePlanModel></cmmn:case></cmmn:definitions>');
     const item = definitions.cases[0].casePlanModel.planItems[0];
-    expect(implementationStatus(item)).toBe('modify');
+    expect(implementationStatus(item)).toBe('in-progress');
     item.implementationStatus = undefined;
     const xml = await serialize(moddle, definitions);
     expect(xml).not.toContain('implementationStatus');
-    expect(implementationStatus(item)).toBe('open');
-    expect(implementationStatus({ implementationStatus: 'invalid' })).toBe('open');
+    expect(implementationStatus(item)).toBe('closed');
+    expect(implementationStatus({ implementationStatus: 'invalid' })).toBe('closed');
   });
 
   it('persists newly assigned statuses across a serialize and reload cycle', async () => {
     const bpmn = new BpmnModdle({ ssw: bpmnSsw });
     const { rootElement: bpmnDefinitions } = await bpmn.fromXML('<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:ssw="https://software-schematic.dev/schema/bpmn"><bpmn:process id="Process_1"><bpmn:task id="Task_1"/></bpmn:process></bpmn:definitions>');
-    bpmnDefinitions.rootElements[0].flowElements[0].implementationStatus = 'new';
+    bpmnDefinitions.rootElements[0].flowElements[0].implementationStatus = 'open';
     const bpmnReloaded = await bpmn.fromXML((await bpmn.toXML(bpmnDefinitions, { format: true })).xml);
-    expect(implementationStatus(bpmnReloaded.rootElement.rootElements[0].flowElements[0])).toBe('new');
+    expect(implementationStatus(bpmnReloaded.rootElement.rootElements[0].flowElements[0])).toBe('open');
 
     const cmmn = new CmmnModdle({ ssw: cmmnSsw });
     const cmmnDefinitions = await parse(cmmn, '<cmmn:definitions xmlns:cmmn="http://www.omg.org/spec/CMMN/20151109/MODEL" xmlns:ssw="https://software-schematic.dev/schema/cmmn"><cmmn:case id="Case_1"><cmmn:casePlanModel id="Plan_1"><cmmn:task id="TaskDef_1"/><cmmn:planItem id="Item_1" definitionRef="TaskDef_1"/></cmmn:casePlanModel></cmmn:case></cmmn:definitions>');
-    cmmnDefinitions.cases[0].casePlanModel.planItems[0].implementationStatus = 'new';
+    cmmnDefinitions.cases[0].casePlanModel.planItems[0].implementationStatus = 'open';
     const cmmnReloaded = await parse(cmmn, await serialize(cmmn, cmmnDefinitions));
-    expect(implementationStatus(cmmnReloaded.cases[0].casePlanModel.planItems[0])).toBe('new');
+    expect(implementationStatus(cmmnReloaded.cases[0].casePlanModel.planItems[0])).toBe('open');
   });
 });

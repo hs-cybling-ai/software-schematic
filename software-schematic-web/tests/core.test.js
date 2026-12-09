@@ -10,12 +10,12 @@ describe('documentation paths', () => {
 });
 
 describe('persisted implementation status', () => {
-  it('reads moddle and raw XML attributes and normalizes invalid or absent values', () => {
-    expect(implementationStatus({ implementationStatus: 'new' })).toBe('new');
-    expect(implementationStatus({ $attrs: { 'ssw:implementationStatus': 'modify' } })).toBe('modify');
-    expect(implementationStatus({ implementationStatus: 'locked' })).toBe('locked');
-    expect(implementationStatus({ implementationStatus: 'invalid' })).toBe('open');
-    expect(implementationStatus({})).toBe('open');
+  it('reads current node states and defaults unknown values to closed', () => {
+    expect(implementationStatus({ implementationStatus: 'open' })).toBe('open');
+    expect(implementationStatus({ $attrs: { 'ssw:implementationStatus': 'in-progress' } })).toBe('in-progress');
+    expect(implementationStatus({ implementationStatus: 'closed' })).toBe('closed');
+    expect(implementationStatus({ implementationStatus: 'new' })).toBe('closed');
+    expect(implementationStatus({})).toBe('closed');
   });
 });
 
@@ -191,14 +191,15 @@ describe('workspace UI state', () => {
     expect(isRootDiagram('orders/main.bpmn')).toBe(false);
   });
 
-  it('normalizes node statuses and publishes the requested color/meaning registry', () => {
-    expect(normalizeNodeStatus('locked')).toBe('locked');
-    expect(normalizeNodeStatus('unsupported')).toBe('open');
-    expect(NODE_STATUSES.new.color).toBe('#62c88a');
-    expect(NODE_STATUSES.locked.color).toBe('#a7adb7');
-    expect(NODE_STATUSES.modify.color).toBe('#f2a65a');
-    expect(NODE_STATUSES.open.color).toBe('#ffffff');
-    expect(NODE_STATUSES.locked.meaning).toContain('Do not change');
+  it('publishes the three lifecycle colors and meanings', () => {
+    expect(Object.keys(NODE_STATUSES)).toEqual(['open', 'in-progress', 'closed']);
+    expect(normalizeNodeStatus('unsupported')).toBe('closed');
+    expect(NODE_STATUSES.open.color).toBe('#62c88a');
+    expect(NODE_STATUSES['in-progress'].color).toBe('#f2a65a');
+    expect(NODE_STATUSES.closed.color).toBe('#ffffff');
+    expect(NODE_STATUSES.open.meaning).toContain('Evaluate');
+    expect(NODE_STATUSES['in-progress'].meaning).toContain('executing');
+    expect(NODE_STATUSES.closed.meaning).toContain('Do not evaluate');
   });
 
   it('builds project-aware titles with a safe fallback and Unicode text', () => {

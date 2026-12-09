@@ -2,21 +2,44 @@
   "name": "Software Schematic",
   "uri": "https://software-schematic.dev/schema/bpmn",
   "prefix": "ssw",
-  "xml": { "tagAlias": "lowerCase" },
+  "xml": {
+    "tagAlias": "lowerCase"
+  },
   "types": [
     {
       "name": "NamedBaseElement",
-      "extends": ["bpmn:BaseElement"],
+      "extends": [
+        "bpmn:BaseElement"
+      ],
       "properties": [
-        { "name": "architecturalName", "isAttr": true, "type": "String" },
-        { "name": "implementationStatus", "isAttr": true, "type": "String" }
+        {
+          "name": "architecturalName",
+          "isAttr": true,
+          "type": "String"
+        },
+        {
+          "name": "implementationStatus",
+          "isAttr": true,
+          "type": "String"
+        }
       ]
     },
     {
       "name": "NamedDefinitions",
-      "extends": ["bpmn:Definitions"],
+      "extends": [
+        "bpmn:Definitions"
+      ],
       "properties": [
-        { "name": "processName", "isAttr": true, "type": "String" }
+        {
+          "name": "processName",
+          "isAttr": true,
+          "type": "String"
+        },
+        {
+          "name": "lifecycleVersion",
+          "isAttr": true,
+          "type": "String"
+        }
       ]
     }
   ]

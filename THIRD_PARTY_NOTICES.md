@@ -22,6 +22,16 @@ files are installed by `npm ci`. Build-only tools such as Vite, Vitest, and
 jsdom are not shipped as standalone packages but remain governed by their
 respective licenses.
 
+## Bundled BPMN layout helper
+
+The MCP reflow operation embeds `bpmn-auto-layout` 2.0.0-alpha.2 (MIT, bpmn.io
+contributors), together with `bpmn-moddle`, `moddle`, `moddle-xml`, `min-dash`
+and `saxen`. Exact versions are pinned by the web package lock. The generated
+`software-schematic-cli/assets/bpmn-auto-layout.cjs` retains the bundled
+dependency license texts. Rebuild it with `npm run build:layout` in
+`software-schematic-web`. It executes in an isolated Node.js process and does
+not require npm packages in the destination project.
+
 ## Rust executable
 
 The executable statically or dynamically incorporates Rust crates recorded

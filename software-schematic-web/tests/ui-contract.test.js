@@ -33,22 +33,12 @@ describe('browser workspace contract', () => {
     }
   });
 
-  it('makes Play create a scoped semantic-versioned plan after every pending save', () => {
-    expect(html).toContain('id="play-build"');
-    expect(html).toContain('id="build-status"');
-    expect(html).toContain('id="build-version-controls"');
-    for (const bump of ['major', 'minor', 'fix']) expect(html).toContain(`data-build-bump="${bump}"`);
-    expect(html).toContain('Build code from the current model');
-    expect(css).toContain('.play-button');
-    expect(main).toContain('for (const tab of tabs.values()) await flushDiagram(tab)');
-    expect(main).toContain('await queue.waitForAll()');
-    expect(main).toContain('await publishBrowserSession()');
-    expect(main).toContain("api(runtimePath('/api/runtime/build-plans')");
-    expect(main).toContain('semanticBump: selectedBuildBump');
-    expect(main).toContain('currentBuildRequest.manifest.scopeLabel');
-    expect(main).toContain('currentBuildRequest.manifest.version');
+  it('attaches Play to the current live session after saves without versions', () => {
+    expect(main).toContain("runtimePath('/api/runtime/live-sessions')");
+    expect(main).toContain("await waitForGraphPublication()");
+    expect(main).toContain("action: 'start'");
+    expect(main).not.toContain("runtimePath('/api/runtime/build-plans')");
   });
-
   it('shows generated implementation contracts separately with persistent drift status', () => {
     expect(html).toContain('id="implementation-contract"');
     expect(html).toContain('id="contract-drift"');
@@ -80,7 +70,7 @@ describe('browser workspace contract', () => {
     expect(main).toContain("role: 'proposalSummary'");
     expect(main).toContain("suggest.id = 'assistant-suggest'");
     expect(main).toContain("continueButton.id = 'assistant-continue'");
-    expect(main).toContain("approveButton.id = 'assistant-approve'");
+    expect(main).not.toContain("approveButton.id = 'assistant-approve'");
     expect(main).not.toContain('localStorage');
     expect(main).not.toContain('assistantInterviewKey');
     expect(html).not.toContain('id="assistant-cancel"');
@@ -114,7 +104,8 @@ describe('browser workspace contract', () => {
     expect(main).toContain("title.textContent = 'Suggested updates'");
     expect(main).toContain("actions.className = 'assistant-preview-actions'");
     expect(main).toContain("continueButton.textContent = 'Refine changes'");
-    expect(main).toContain("approveButton.textContent = 'Approve changes'");
+    expect(main).toContain("Review and approve the named-node change outline in your controller chat");
+    expect(main).not.toContain("approveButton.textContent = 'Approve changes'");
     expect(css).toMatch(/\.assistant-preview\s*\{[^}]*border:\s*1px solid/);
     expect(css).toContain('.assistant-response-actions');
     expect(css).toContain('.assistant-preview-actions');
@@ -126,9 +117,9 @@ describe('browser workspace contract', () => {
     expect(html).toContain('id="conflict-reapply"');
     expect(html).toContain('id="revision-conflict-preview"');
     expect(main).toContain("detail?.code === 'revisionConflict'");
-    expect(main).toContain('conflict.localContent');
+    expect(main).toContain('const content = conflictReapplyContent(conflict)');
     expect(main).toContain('await readFile(conflict.path)');
-    expect(main).toContain('await queue.enqueue(conflict.path, conflict.localContent)');
+    expect(main).toContain('await queue.enqueue(conflict.path, content)');
     expect(main).toContain('mergeMarkdown(error.baseContent, error.localContent, current.content)');
   });
 
@@ -137,7 +128,7 @@ describe('browser workspace contract', () => {
     expect(html).not.toContain('id="qualified-name"');
     expect(html).not.toContain('id="documentation-path"');
     expect(html).not.toContain('External process');
-    expect(html).toContain('Implementation Status');
+    expect(html).toContain('Implementation status');
   });
 
   it('defines responsive, focus, reduced-motion, pending, and failure treatments', () => {
@@ -231,7 +222,7 @@ describe('browser workspace contract', () => {
   it('persists accessible node status controls through the modeler command stack', () => {
     expect(html).toContain('id="node-status"');
     expect(html).toContain('id="node-status-meaning"');
-    for (const status of ['open', 'new', 'locked', 'modify']) {
+    for (const status of ['open', 'in-progress', 'closed']) {
       expect(css).toContain(`.node-status-${status}`);
     }
     expect(main).toContain('activeTab.nodeStatuses.set(selectedElement.id, status)');

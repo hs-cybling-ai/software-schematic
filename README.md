@@ -1,11 +1,11 @@
 # Software Schematic
 
-See [Model-driven AI development](docs/unified-project-daemon.md) for the deep interview → live diagram → versioned **plan**/**Play** → sequential build workflow.
+See [Model-driven AI development](docs/unified-project-daemon.md) for the goal → chat-approved design/tasks → concurrent background implementation workflow.
 
 Software Schematic is a lightweight, project-local documentation and modeling
 tool for software development. It installs a self-contained browser editor,
 CMMN business context, BPMN design diagrams, Markdown documentation, and a
-project-local MCP workflow beside the code that those documents describe. The AI interviews deeply and proposes small diagram changes; the developer iterates visually, then either clicks Play for the current selection or invokes `plan` with a natural-language diagram target.
+project-local MCP workflow beside the code that those documents describe. The High-thinking controller proposes small design changes for approval in chat. Low-thinking native subagents implement the current tasks in the background; `$build` and Play start the same execution loop. `$task` adds goal work outside the design.
 
 Software Schematic is an open-source project owned by Cybling Labs, Inc.
 Cybling Labs also makes the separate [cybling.ai](https://cybling.ai) platform;
@@ -34,8 +34,11 @@ MCP startup do not load it.
 - macOS 13 or newer on Apple Silicon and Intel
 - Windows 10 or newer on x64
 
-The installed executable does not require Rust, Node.js, or npm. Building from
-source requires a current stable Rust toolchain, Node.js 24 or newer, and npm.
+The installed executable does not require Rust or npm. MCP BPMN creation and
+structural edits require Node.js 22.12 or newer on the service PATH for the bundled
+`bpmn-auto-layout` engine.
+Building from source requires a current stable Rust toolchain, Node.js 24 or
+newer, and npm.
 On macOS, install ONNX Runtime with `brew install onnxruntime` to generate
 Markdown embeddings. Windows users provide `onnxruntime.dll` beside the
 installed `.ss\bin\ss.exe` for embedding generation.
@@ -172,15 +175,9 @@ MCP, which atomically publishes a complete graph rooted at `main.cmmn` when the
 refresh is ready. Unreachable diagrams are excluded, and stale connections to
 deleted elements are skipped with warnings rather than blocking the refresh.
 
-Play and the `plan` skill share one planner. It creates semantic-versioned,
-selected-boundary plans under `.ss/workflows/builds/`. A pool authorizes its
-service descendants and downward compositions; a node authorizes its contained
-items, attached events, incident edges, one connected layer, and downward
-compositions. Only `new` and `modify` become work items. The `build` skill lists
-open plans and processes one compare-and-swap claimed item at a time. Generated
-edge/event implementation contracts are stored separately as
-`docs/<element-id>-contract.md`, so justified physical drift never overwrites
-the logical design.
+Each controller chat has a goal and one live task queue in `.ss/workflows/sessions.grafeo`. Approve design changes in chat as an outline of node names and specific behavior changes. Approval saves the BPMN/Markdown without requiring web-app interaction. Systems are BPMN pools; goal tasks such as deploying rustFS do not need invented design nodes.
+
+`build` launches Low-thinking native background agents, exactly like Play. The design/controller uses High thinking. Stop requests a session-wide cooperative stop. Open/green nodes are evaluated, in-progress/orange nodes have executing tasks, and closed/white nodes are satisfied or excluded until updated. Task identity is node plus scope of change; valid work survives edits and invalid work is removed automatically. There are no individual task on/off controls or executable plan versions.
 
 See [AI diagram assistance](docs/ai-diagram-assistant.md),
 [scoped process naming](docs/scoped-process-naming.md), and
@@ -188,16 +185,14 @@ See [AI diagram assistance](docs/ai-diagram-assistant.md),
 
 ## Codex and MCP
 
-Initialization adds a project-scoped MCP entry. Trust or activate the
+Initialization adds a project-scoped native HTTP MCP entry. Run `./ssw` once to
+start the detached project-wide service; every thread connects directly to it
+without a stdio bridge. It stays available until `./ssw stop`. Trust or activate the
 repository configuration in Codex and start a fresh task if registration has
 just changed. Verify the project identity with `get_project_model` before using
 graph context for development.
 
-Graph query tools remain read-only. Workflow tools may persist bounded plan
-state and claim-bound generated edge/event contracts, but cannot write arbitrary
-paths, mutate the graph directly, execute payloads, or approve proposals.
-Human-reviewed diagrams and documentation remain the logical source of truth,
-and only elements marked `new` or `modify` authorize implementation work.
+Graph queries remain read-only. Typed chat design tools preview/apply authorized changes with document revisions, while live session tools coordinate tasks, workers, questions, and results. Native host agents write source through their normal tools. The workflow implements exactly the design or an explicit goal task, with minimal documentation and focused checks.
 
 ## Project layout
 
@@ -235,3 +230,5 @@ Deleting a subprocess reference, Process Task, or package Case Task opens a conf
 Removed package links stay removed after reopening the app, even when you keep their files. **Diagrams and archives** lets you open retained diagrams, explicitly **Show package link** again, or **Restore removal**. Archives preserve original content under `.ss/archives/`, outside active schematic discovery. No permanent deletion or recursive package-folder cleanup is performed. Mixed CMMN/BPMN folders retain ambiguous shared Markdown and independent descendants.
 
 Use **Undo**/**Redo** (or Command/Ctrl+Z and Shift+Command/Ctrl+Z) to reverse or repeat a removal. Redo refreshes the confirmation. Restoration refuses to overwrite newer files; preserve those edits and reconcile before retrying. If a save response is uncertain, the same removal identity is retried, and the editor asks you to reload if the result remains uncertain. Interrupted archive transactions recover on startup. Software updates preserve archives and intentional package-link suppression. Links regenerated by older versions must be removed once after upgrading; historical intent cannot be inferred.
+
+Live sessions are saved per chat; old plan records remain read-only history. Known managed guidance is replaced with backups during update. Native host execution capabilities are required to launch background agents; the daemon reports unavailable workers rather than fabricating progress.

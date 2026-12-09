@@ -15,6 +15,11 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    #[command(hide = true)]
+    Daemon {
+        #[arg(long, default_value = ".")]
+        project: PathBuf,
+    },
     /// Install a versioned Software Schematic wrapper in a project.
     Init {
         #[arg(default_value = ".")]
@@ -48,6 +53,9 @@ enum Command {
     Update {
         #[arg(long, default_value = ".")]
         project: PathBuf,
+        /// Clear broken old plans before starting live sessions (preserves a backup).
+        #[arg(long)]
+        clear_build_plans: bool,
     },
     /// Diagnose or repair the project-local daemon, MCP, and skill integration.
     Doctor {
@@ -80,6 +88,7 @@ enum AuthCommand {
 #[tokio::main]
 async fn main() -> Result<()> {
     match Cli::parse().command {
+        Command::Daemon { project } => serve(project, false).await?,
         Command::Init { project } => {
             let layout = init_project(&project)?;
             println!(
@@ -89,7 +98,7 @@ async fn main() -> Result<()> {
             );
             println!("Run ./ssw (macOS) or ssw.cmd (Windows) to open it.");
         }
-        Command::Serve { project, no_open } => serve(project, !no_open).await?,
+        Command::Serve { project, no_open } => software_schematic_cli::project_runtime::start_project_service(project, !no_open).await?,
         Command::Auth { project, command } => match command {
             AuthCommand::Login { provider } => assistant_auth_login(project, provider.as_deref())?,
             AuthCommand::Status => assistant_auth_status(project)?,
@@ -100,7 +109,31 @@ async fn main() -> Result<()> {
             let count = backfill_embeddings(project).await?;
             println!("Updated {count} entity-name or Markdown embedding artifact(s).");
         }
-        Command::Update { project } => {
+        Command::Update {
+            project,
+            clear_build_plans,
+        } => {
+            if clear_build_plans {
+                software_schematic_cli::project_runtime::stop_daemon(&project)?;
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+                while software_schematic_cli::project_runtime::DaemonOwnership::healthy_discovery(
+                    &project,
+                )?
+                .is_some()
+                {
+                    if std::time::Instant::now() >= deadline {
+                        return Err(software_schematic_cli::Error::Message(
+                            "Old daemon has not stopped; legacy plans were preserved".into(),
+                        ));
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                }
+                if let Some(backup) =
+                    software_schematic_cli::live_sessions::clear_legacy_plans(&project)?
+                {
+                    println!("Cleared broken legacy plans; backup: {}", backup.display());
+                }
+            }
             let layout = update_project(project)?;
             println!(
                 "Software Schematic {} updated in {}",

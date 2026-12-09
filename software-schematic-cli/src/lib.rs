@@ -7,16 +7,22 @@ use axum::{
     routing::{get, post, put},
 };
 pub mod assistant;
+mod build_status;
+mod build_tracking;
 pub mod delivery_protocol;
 pub mod delivery_runtime;
 pub mod embedding_document;
+pub mod live_design;
+pub mod live_sessions;
 mod magic_api;
 mod magic_groups;
 mod magic_session;
+mod native_builders;
 pub mod project_runtime;
 mod reference_deletion;
 pub mod schematic_graph;
 pub mod schematic_mcp;
+mod workflow_graph;
 use include_dir::{Dir, include_dir};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -38,11 +44,33 @@ const AGENTS_END: &str = "<!-- software-schematic:end -->";
 const AGENTS_GUIDANCE: &str = r#"<!-- software-schematic:begin -->
 ## Software Schematic development
 
-Treat the Software Schematic diagram as the source of software contracts. Use the project-local `design` skill for a deep interview with frequent small visual proposals. Let the developer adjust the diagram directly, then read those edits before continuing the interview.
+Design owns the diagram-quality gate. During ambiguity evaluation, inspect the affected use cases, connected items, parent processes and pools, and existing node documentation; resolve known intent from context, ask only material unanswered design questions, and expand or repair the diagrams as part of that same design operation. Validate BPMN structure, semantics, and coverage before publishing the design slice: start/end events, all major activities, gateways and conditions for major branches, service pools and message boundaries, and detailed local node documentation. A single feature node with long Markdown is not a valid feature diagram. Expose its major behavior in connected activities or published, linked child BPMN flows; Markdown refines those nodes rather than hiding the flow. Maintain the complete diagram set so readers can trace what the system implements. This is a design publication gate, not a build-time review or approval gate. Repair legacy diagrams incrementally during design without pausing ongoing builds, resetting valid tasks, or discarding passing evidence. Diagram validation and expansion belong to design's ambiguity evaluation and publication workflow. Build consumes the current published contract, compares code against it, reconciles goal-scoped tasks, and continues parallel execution; it does not revalidate diagram completeness or require a design-quality approval before each task. If gap analysis exposes missing behavior, contrary guidance, or a legacy diagram-quality issue, send a focused finding to design for repair without pausing the build, discarding valid work, or withholding already-defined tasks solely because of diagram quality. Continue to implement the explicit published behavior; do not invent undocumented behavior. Published design corrections asynchronously reevaluate affected task scopes. Keep implementation and core E2E evidence traceable to their published diagrams and nodes. A build goal narrows continuous execution; it does not introduce another diagram-validation gate.
 
-Do not start implementation until a versioned plan exists. The developer can click Play for the current browser selection or invoke `plan` with a natural-language node or label; both use the same planner. Then use `build` to select an open plan and implement one claimed work item at a time. Only model elements marked `new` or `modify` are buildable; `open` and `locked` items are context.
+Test packages are buildable and executable software. A test build goal may explicitly require compiling the tests, preparing the documented fixtures, and executing the named scenarios; compilation alone does not satisfy an execution goal. Run an explicitly requested fresh test execution even when older passing evidence exists, within the documented environment, permissions, timeouts and retry limits. For E2E system tests, use the designed core-use-case BPMN flow and separate test package; module unit tests remain with their production modules. Record each scenario's objective, fixture identity/version, tested production revision, actual command, expected versus observed result, and terminal outcome (passed, failed, or blocked/not run). A missing fixture or unavailable environment is a concrete blocked outcome, never a pass or a reason for an unbounded retry loop.
 
-If the diagram changes during a build, stop and create or resume a plan for the newly published model. The saved diagram is the logical contract; generated edge/event implementation contracts may record justified physical differences without expanding feature scope. Do not create a second specification, orchestration script, or raw XML edit.
+Test execution feeds the production design/build loop. Link each test scenario and finding to the tested production activities, parent feature, interfaces and pools, not only to the test node. If observed production code deviates from an unambiguous published contract, reconcile a focused implementation gap task against that production node and retain the failing evidence. If results reveal missing, ambiguous, or contrary expected behavior, record evidence-backed design guidance for the production feature and let design resolve ambiguity, expand/validate the diagrams, and publish the correction; do not silently rewrite expectations or infer new production behavior from a failing assertion. Fixture or runner defects remain scoped to their own test nodes unless evidence identifies a production defect. Findings are actionable guidance, not automatic user questions: ask only when a material design choice or unresolved contrary guidance needs the developer. Published production-documentation changes trigger affected gap analysis and task reconciliation asynchronously; keep independent work running. Reexecute only scenarios invalidated by the resulting implementation, fixture, or contract change, and finish the test goal at its named outcomes. For example, sponsor-test outcomes can guide Sponsor Birth design, and storage-test outcomes can guide memory/storage design, preserving the scenario-to-feature links and original evidence. An execute-tests goal authorizes its normal bounded test commands without routine per-command approvals; it does not override an existing explicit live-operation gate.
+
+Every test-execution goal must deliver a developer-facing test report, including failed, partial, or blocked runs. The controller aggregates worker evidence and presents the report in the developer conversation, with a link to any saved report artifact; internal logs, persisted evidence, or a dispatch acknowledgement alone are not delivery. Include the tested feature and goal, production/test revisions, environment and fixture identity/version, actual commands, and a scenario table showing objective, expected outcome, observed outcome, passed/failed/blocked/not-run verdict, and evidence references. Preserve first-failure and rerun history; do not expose secrets or dump full tool output. A run with no observed gaps must state the tested scope and coverage limits, not claim the entire system is correct.
+
+Include a distinct gaps and design-feedback section. Give each finding a stable report-local ID, readable test scenario and production node/pool/parent-feature links, expected versus observed behavior, reproducible evidence, impact on the stated goal, and a concrete recommendation or unresolved design decision. Distinguish production implementation gaps, production design ambiguity/conflicts or missing flow coverage, and fixture/runner/environment issues. Provide a concise handoff the developer can supply to design, retaining the finding IDs and evidence links; sponsor findings should point to the relevant birth activities and storage findings to the relevant memory/storage activities. Report gaps without inventing answers or silently changing the production design or test expectations. Design consumes this report through its normal ambiguity resolution, diagram expansion and validation workflow, and publishes authorized corrections; those corrections trigger gap/task reevaluation. A bounded test run can finish with a failing or blocked report without claiming feature completion. Deliver the report rather than indefinitely pursuing all reported fixes or automatically expanding test scope.
+
+Track build goals as a persistent, listable collection with stable goal IDs and active/completed/replaced status and refocus history. A new build or test goal is additive by default: use control_live_session action:addGoal with sessionId and goal; repeated identical active goals are idempotent. action:open on an existing chat and the legacy action:setGoal also add rather than overwrite. Read action:listGoals or get_live_sessions to list every current goal and its history. Preserve existing build/test goals, running tasks, and passing evidence when adding work; the latest goal is not the only execution boundary. Workers use the union of active context.goals; context.goal is a compatibility summary of those active goals.
+
+Only explicit language such as replace, instead of, stop pursuing, or refocus authorizes changing existing goal scope. Resolve the named target goals first: action:refocusGoal takes one goalId and revised goal text and retains that ID/history; action:replaceGoals takes the explicit goalIds being superseded and a new goal, preserving unrelated active goals and the replaced records. Never guess that adding tests replaces the production build, replace the full goal collection by default, or use setGoal to express a replacement. If wording or target selection leaves materially unclear whether the developer intends addition, replacement, or refocus, ask one concise question before changing existing goals; clear additive requests need no confirmation and independent work continues. Mark only the evidenced finished goal with action:completeGoal, retaining its record and required test report; other goals continue. Refocus/replacement does not erase task history or imply that unfinished or superseded work passed.
+
+Runtime code, deployment/setup scripts, fixtures, and tests use one documented delivery process. Design describes and validates their major steps, branches, service pools, node details, prerequisites, inputs/configuration, expected outputs, failure outcomes, and execution boundaries before publishing the work. A goal or task is a scope selector, not a substitute for that contract. Module unit tests remain within their documented module activities; standalone E2E and deployment/setup procedures have decomposed BPMN flows. Node documentation identifies the maintained script or test entry point, versioned inputs, target environment, bounded checks and repeatable invocation. Markdown supplements the flow; a single catch-all node cannot hide a deployment or test procedure.
+
+Build compares each published runtime, deployment, or test flow with its implementation, reconciles the actual gaps, scopes work to all active tracked goals, and uses the same dependency-aware parallel engine for all of them. Execute the documented version-controlled entry points and configurations and capture the actual outcomes against their nodes. Do not improvise undocumented deployment commands, live-state edits, one-off repairs, fixture recipes, or test expectations to get past a blocker. When a prerequisite or setup defect causes a failure, document and correct the owning reproducible setup/deployment/fixture script through design and scoped build work, retaining its regression evidence; do not insert a workaround in an unrelated feature or silently mutate the environment. A changed procedure is documented before it is executed. Safe read-only inspection and routine module checks already covered by node acceptance details do not require a diagram node for every tool call. Design owns publication validation; build does not repeat a whole-design gate or stop independent already-defined work. Use real parallel capacity for independent code tasks and independent documented executions, with explicit ownership of files, fixtures, environments and mutable resources; serialize conflicts. Preserve additive goals, valid task IDs, authorization boundaries and passing evidence, avoid redundant approvals, and stop at the documented completion or bounded blocked outcome. Report gaps back to the owning production or procedure design so every delivered result is understandable and reproducible from the complete diagram set and maintained artifacts.
+
+Runtime, deployment and test goals may be registered before any feature design exists. Capture their intended outcomes and completion/stop criteria as additive tracked goals in the stable controller session; do not require a diagram, node ID, scope selection, or another build instruction just to register them. Active goals arm continuous execution automatically while preserving an explicit pause. With no published scope, the normal state is waiting for design: retain the goals without inventing implementation requirements, coding tasks, fixture behavior or premature completion. Goals are intent; published design remains the implementation contract.
+
+As design resolves ambiguity and publishes a validated slice, associate its actual canonical nodes/parent scope with the existing goals in that same session. Verified edit_live_design publication already binds affected scopes through action:start; controller scope binding is bookkeeping, not a second user build command, approval or replacement goal. Preview alone must not start gap tasks. Evaluate the new or changed published nodes against source, reconcile only goal-relevant implementation/deployment/test gaps, and let the armed parallel engine claim dependency-ready tasks automatically. Later design/documentation changes repeat this evaluation without resetting goals, valid tasks, running independent work, or passing evidence. Ask only if the relationship between a proposed design slice and the stated goals is materially ambiguous. Do not adopt another chat's scope or implement unrelated published nodes merely because a goal exists. The loop is goals → published design → scoped gap analysis → tasks → parallel implementation/execution → outcome report and design feedback, repeated until each goal's criteria are met. Keep the continuous runtime available while an unpaused active goal is armed, including while waiting for design.
+
+Use one live design/build session per chat through the project MCP. Give the controller a concrete goal. Use High thinking for design/controller work and Low thinking for implementation subagents. Use task to add direct goal work without a fabricated design node, and read system configuration from the attached Markdown of named BPMN pools. Build sets the focused goal and measurable completion/stop conditions for continuous background execution; design never pauses building. Published node-documentation changes automatically trigger affected gap analysis and task reconciliation. Stop is session-wide. Document every change in valid published BPMN before implementing it: start/end events, major activities, gateways for branches, detailed node documentation, and pools for service boundaries. The diagram and node Markdown define exactly what to implement. Open nodes are green and evaluated; in-progress nodes are orange while tasks execute; closed nodes are white and skipped until reopened or updated. Saved design edits reopen affected nodes automatically.
+
+Use design to preview typed changes in design language and apply chat-authorized updates exclusively through edit_live_design MCP. Never write diagram or attached Markdown files directly, including unsupported changes; there is no direct-edit exception. Require applied:true and liveModelVerified:true and read back the live model before reporting completion. No developer web-app action, Play click, status toggle, or approval click is required, including normal remote Codex/phone and Dot use. Use native host workers concurrently for independent tasks and existing state-sharing tools when available. Read actual task state with get_live_sessions.
+
+Claim a task, query connected and parent graph context, compare documented behavior to code, reconcile goal-scoped gaps, implement dependency-ready nodes in parallel, run bounded relevant checks, record concise evidence, and continue until the goal outcomes pass. BPMN test flows cover only core E2E system use cases; scripted fixture setup comes first and fixtures may be shared with documented lifecycle/isolation. Keep E2E tests and fixtures in separate packages excluded from production releases. Module unit tests remain with code modules and require no separate BPMN flow. Reuse valid passing evidence; rerun only invalidated checks or checks diagnosing concrete failures, with finite timeouts/retry limits. No speculative testing loops or per-step routine approvals. Do not add speculative features, persistence, failure flows, or hardening. Design asks only to eliminate material ambiguity; build asks implementation questions only for unresolved contrary guidance found during gap analysis. The worker takes other ready work while the controller resolves that conflict. Use available BPMN rendering to show large saved flow changes in chat. Historical plans never authorize current execution.
 <!-- software-schematic:end -->"#;
 
 pub fn validate_package_name(value: &str) -> Result<&str> {
@@ -415,13 +443,15 @@ pub fn doctor_project(project: impl AsRef<Path>, repair: bool) -> Result<DoctorR
         .parse::<toml_edit::DocumentMut>()
         .ok()
         .is_some_and(|document| {
-            document["mcp_servers"]["software_schematic"]["command"].as_str() == Some("./ssw")
+            document["mcp_servers"]["software_schematic"]["url"].as_str()
+                == project_runtime::native_mcp_url(&project).ok().as_deref()
+                || (document["mcp_servers"]["software_schematic"]["command"].as_str() == Some("./ssw")
                 && document["mcp_servers"]["software_schematic"]["args"]
                     .as_array()
                     .is_some_and(|args| {
                         args.len() == 1
                             && args.get(0).and_then(|value| value.as_str()) == Some("mcp")
-                    })
+                    }))
         });
     let managed = codex_managed
         && skills.iter().all(|name| {
@@ -496,9 +526,32 @@ fn update_codex_config(project: &Path) -> Result<()> {
     if !document.as_table().contains_key("mcp_servers") {
         document["mcp_servers"] = Item::Table(Table::new());
     }
-    document["mcp_servers"]["software_schematic"]["command"] = Item::Value(Value::from("./ssw"));
-    document["mcp_servers"]["software_schematic"]["args"] =
-        toml_edit::value(toml_edit::Array::from_iter(["mcp"]));
+    document["mcp_servers"]["software_schematic"]["url"] =
+        toml_edit::value(project_runtime::native_mcp_url(project)?);
+    if let Some(server) = document["mcp_servers"]["software_schematic"].as_table_like_mut() {
+        server.remove("command");
+        server.remove("args");
+    }
+    document["mcp_servers"]["software_schematic"]["startup_timeout_sec"] = toml_edit::value(240);
+    document["mcp_servers"]["software_schematic"]["required"] = toml_edit::value(true);
+    document["mcp_servers"]["software_schematic"]["startup_readiness"] = toml_edit::value("connection");
+    document["mcp_servers"]["software_schematic"]["default_tools_approval_mode"] = toml_edit::value("auto");
+    for tool in [
+        "get_live_node_definition",
+        "get_live_sessions",
+        "control_live_session",
+        "wait_for_live_work",
+        "edit_live_design",
+        "render_live_flow",
+        "get_project_model",
+        "get_delivery_capabilities",
+        "get_entity",
+        "get_neighbors",
+        "search_model",
+    ] {
+        document["mcp_servers"]["software_schematic"]["tools"][tool]["approval_mode"] =
+            Item::Value(Value::from("auto"));
+    }
     fs::write(path, document.to_string())?;
     Ok(())
 }
@@ -749,6 +802,44 @@ impl AppState {
             return Err(Error::Message("path escapes schematics".into()));
         }
         Ok(candidate)
+    }
+
+    pub(crate) async fn advance_completed_node(
+        &self,
+        transition: &delivery_protocol::BuildNodeStatusTransition,
+        published_hash: &str,
+    ) -> Result<bool> {
+        let _guard = self.document_write_lock.lock().await;
+        let path = self.resolve(&transition.diagram, false)?;
+        if !matches!(
+            path.extension().and_then(|e| e.to_str()),
+            Some("bpmn" | "cmmn")
+        ) {
+            return Err(Error::Message(
+                "completion status target must be a diagram".into(),
+            ));
+        }
+        let xml = tokio::fs::read_to_string(&path).await?;
+        if content_revision(xml.as_bytes()) != format!("sha256:{published_hash}") {
+            // A source edit has not been published yet. Never lock unverified new behavior.
+            return Ok(false);
+        }
+        let next = build_status::advance_status(
+            &xml,
+            &transition.source_id,
+            &transition.from,
+            &transition.to,
+        )?;
+        if next != xml {
+            atomic_write(&path, next.as_bytes()).await?;
+        }
+        drop(_guard);
+        self.notify_document_changed(
+            &transition.diagram,
+            schematic_mcp::DocumentChangeKind::Replaced,
+        )
+        .await;
+        Ok(true)
     }
 
     pub(crate) async fn write_generated_contract(
@@ -1066,28 +1157,14 @@ pub fn app(state: AppState) -> Router {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct RuntimeAuthQuery {
+    #[serde(default)]
     token: String,
+    #[serde(default)]
     project_id: String,
+    #[serde(default)]
     generation: String,
     #[serde(default)]
     after: u64,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct PlayRequestInput {
-    diagram_path: String,
-    source_revision: String,
-    selected_entity_ref: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct BuildPlanRequestInput {
-    diagram_path: String,
-    selected_entity_ref: Option<String>,
-    semantic_bump: Option<delivery_protocol::SemanticBump>,
-    expected_prior_version: Option<delivery_protocol::SemanticVersion>,
 }
 
 fn authenticate_runtime(
@@ -1100,6 +1177,10 @@ fn authenticate_runtime(
 fn runtime_routes() -> Router {
     Router::new()
         .route("/api/runtime/health", get(runtime_health))
+        .route(
+            "/api/runtime/live-sessions",
+            get(runtime_live_state).post(runtime_live_command),
+        )
         .route("/api/runtime/sessions", put(runtime_session))
         .route("/api/runtime/events", get(runtime_events))
         .route(
@@ -1113,13 +1194,92 @@ fn runtime_routes() -> Router {
         )
         .route(
             "/api/runtime/build",
-            get(runtime_build).post(runtime_request_build),
+            get(runtime_build).post(retired_plan_write),
         )
         .route(
             "/api/runtime/build-plans",
-            get(runtime_build_plans).post(runtime_create_build_plan),
+            get(runtime_build_plans).post(retired_plan_write),
+        )
+        .route("/api/runtime/build-plans/{id}", get(runtime_plan_detail))
+        .route(
+            "/api/runtime/build-plans/{id}/controls",
+            post(retired_plan_write),
+        )
+        .route(
+            "/api/runtime/build-plans/{id}/events",
+            get(runtime_plan_events),
         )
         .layer(DefaultBodyLimit::max(512 * 1024))
+}
+
+async fn retired_plan_write() -> (StatusCode, Json<serde_json::Value>) {
+    (
+        StatusCode::GONE,
+        Json(
+            serde_json::json!({"error":"Executable plans are retired. Reload managed guidance and use the current live session.","code":"liveSessionsRequired"}),
+        ),
+    )
+}
+
+async fn runtime_live_state(
+    Extension(runtime): Extension<project_runtime::ProjectRuntime>,
+    Query(auth): Query<RuntimeAuthQuery>,
+) -> Result<Json<live_sessions::LiveState>> {
+    authenticate_runtime(&runtime, &auth)?;
+    Ok(Json(runtime.live_state().await?))
+}
+async fn runtime_live_command(
+    Extension(runtime): Extension<project_runtime::ProjectRuntime>,
+    Query(auth): Query<RuntimeAuthQuery>,
+    Json(command): Json<live_sessions::Command>,
+) -> Result<Json<serde_json::Value>> {
+    authenticate_runtime(&runtime, &auth)?;
+    Ok(Json(runtime.live_command(command).await?))
+}
+
+async fn runtime_plan_detail(
+    Extension(runtime): Extension<project_runtime::ProjectRuntime>,
+    Query(auth): Query<RuntimeAuthQuery>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+) -> Result<Json<serde_json::Value>> {
+    authenticate_runtime(&runtime, &auth)?;
+    let record = runtime.build_plan(&id).await?;
+    let refs = record
+        .manifest
+        .work_items
+        .iter()
+        .flat_map(|item| {
+            std::iter::once(item.entity_ref.clone()).chain(item.context_refs.iter().cloned())
+        })
+        .collect();
+    let (entities, relations, citations) = runtime.graph.plan_context(&refs).await;
+    let labels = project_runtime::readable_task_labels(&record, &entities, &relations);
+    let mut value = serde_json::to_value(record).unwrap();
+    value["taskLabels"] = serde_json::to_value(labels).unwrap();
+    value["citations"] = serde_json::to_value(citations).unwrap();
+    value["entities"] = serde_json::to_value(
+        entities
+            .iter()
+            .map(|e| serde_json::json!({"entityRef": e.id, "label": e.label}))
+            .collect::<Vec<_>>(),
+    )
+    .unwrap();
+    value["heartbeatIntervalMs"] = serde_json::json!(30000);
+    // History is fetched separately in bounded pages.
+    value["progress"]["execution"]["events"] = serde_json::json!([]);
+    Ok(Json(value))
+}
+
+async fn runtime_plan_events(
+    Extension(runtime): Extension<project_runtime::ProjectRuntime>,
+    Query(query): Query<RuntimeAuthQuery>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+) -> Result<Json<serde_json::Value>> {
+    authenticate_runtime(&runtime, &query)?;
+    let record = runtime.build_plan(&id).await?;
+    Ok(Json(
+        serde_json::to_value(record.event_page(query.after)).unwrap(),
+    ))
 }
 
 async fn runtime_build_plans(
@@ -1130,51 +1290,12 @@ async fn runtime_build_plans(
     Ok(Json(runtime.build_plans().await))
 }
 
-async fn runtime_create_build_plan(
-    Extension(runtime): Extension<project_runtime::ProjectRuntime>,
-    Query(auth): Query<RuntimeAuthQuery>,
-    Json(request): Json<BuildPlanRequestInput>,
-) -> Result<(StatusCode, Json<delivery_protocol::BuildPlanRecord>)> {
-    authenticate_runtime(&runtime, &auth)?;
-    let summary = runtime.graph.summary().await;
-    let project_id = runtime.project_id.to_string();
-    let record = runtime
-        .create_build_plan(delivery_protocol::CreateBuildPlanRequest {
-            protocol_version: delivery_protocol::BUILD_PLAN_PROTOCOL_VERSION.into(),
-            project_id,
-            diagram_path: request.diagram_path,
-            selected_entity_ref: request.selected_entity_ref,
-            expected_source_manifest_revision: summary.source_manifest_revision,
-            expected_graph_revision: summary.revision,
-            semantic_bump: request.semantic_bump,
-            expected_prior_version: request.expected_prior_version,
-        })
-        .await?;
-    Ok((StatusCode::ACCEPTED, Json(record)))
-}
-
 async fn runtime_build(
     Extension(runtime): Extension<project_runtime::ProjectRuntime>,
     Query(auth): Query<RuntimeAuthQuery>,
 ) -> Result<Json<Option<delivery_protocol::BuildRequest>>> {
     authenticate_runtime(&runtime, &auth)?;
     Ok(Json(runtime.build_request().await?))
-}
-
-async fn runtime_request_build(
-    Extension(runtime): Extension<project_runtime::ProjectRuntime>,
-    Query(auth): Query<RuntimeAuthQuery>,
-    Json(request): Json<PlayRequestInput>,
-) -> Result<(StatusCode, Json<delivery_protocol::BuildRequest>)> {
-    authenticate_runtime(&runtime, &auth)?;
-    let request = runtime
-        .request_build(
-            request.diagram_path,
-            request.source_revision,
-            request.selected_entity_ref,
-        )
-        .await?;
-    Ok((StatusCode::ACCEPTED, Json(request)))
 }
 
 async fn runtime_health(
@@ -1200,7 +1321,7 @@ async fn runtime_proposals(
     Query(auth): Query<RuntimeAuthQuery>,
 ) -> Result<Json<Vec<delivery_protocol::ProposalRecord>>> {
     authenticate_runtime(&runtime, &auth)?;
-    Ok(Json(runtime.proposals().await))
+    Ok(Json(runtime.proposals().await?))
 }
 
 async fn runtime_proposal(
@@ -1211,7 +1332,7 @@ async fn runtime_proposal(
     authenticate_runtime(&runtime, &auth)?;
     runtime
         .proposal(&id)
-        .await
+        .await?
         .map(Json)
         .ok_or_else(|| Error::Message("proposal not found".into()))
 }
@@ -1281,7 +1402,27 @@ async fn submit_assistant_inbox(
     Json(submission): Json<AssistantProposalSubmission>,
 ) -> Result<StatusCode> {
     assistant::validate_request(&submission.request)?;
-    assistant::validate_plan(&submission.proposal, &submission.request)?;
+    let mut request = submission.request.clone();
+    let primary = request.snapshot["diagramPath"]
+        .as_str()
+        .ok_or_else(|| Error::Message("proposal must identify its target diagram".into()))?;
+    let owned = request.snapshot["ownedDiagrams"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry["diagramPath"].as_str());
+    let mut elements = Vec::new();
+    for path in std::iter::once(primary).chain(owned) {
+        if !path.ends_with(".bpmn") && !path.ends_with(".cmmn") {
+            return Err(Error::Message(format!(
+                "invalid proposal diagram path: {path}"
+            )));
+        }
+        let xml = fs::read_to_string(state.resolve(path, false)?)?;
+        elements.extend(schematic_graph::proposal_elements(&xml, Path::new(path))?);
+    }
+    request.snapshot["graph"] = serde_json::json!({"nodes": elements, "flows": []});
+    assistant::validate_submitted_operations(&submission.proposal, &request)?;
     state
         .assistant_proposals
         .write()
@@ -1518,18 +1659,25 @@ pub async fn serve(project: PathBuf, open_browser: bool) -> Result<()> {
     if let Some(discovery) = project_runtime::DaemonOwnership::healthy_discovery(&project)? {
         if open_browser {
             let launch_url = format!(
-                "{}/?daemonToken={}&projectId={}&generation={}",
-                discovery.http_url, discovery.token, discovery.project_id, discovery.generation
+                "{}/?projectId={}&generation={}",
+                discovery.http_url, discovery.project_id, discovery.generation
             );
             open::that(&launch_url)
                 .map_err(|e| Error::Message(format!("could not open browser: {e}")))?;
         }
         return Ok(());
     }
-    let runtime =
-        project_runtime::ProjectRuntime::load(&project, schematic_graph::LoadOptions::default())?;
+    // Graph/workflow loading performs synchronous disk and graph work. Keep it
+    // off Tokio's I/O workers so concurrent proxy connections remain responsive.
+    let load_project = project.clone();
+    let runtime = tokio::task::spawn_blocking(move || {
+        project_runtime::ProjectRuntime::load(&load_project, schematic_graph::LoadOptions::default())
+    })
+    .await
+    .map_err(|error| Error::Message(format!("project runtime startup failed: {error}")))??;
     let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;
-    let rpc_listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;
+    let rpc_listener = project_runtime::bind_project_mcp(&project).await?;
+    let native_listener = project_runtime::bind_native_mcp(&project).await?;
     let address = listener.local_addr()?;
     let rpc_port = rpc_listener.local_addr()?.port();
     let url = format!("http://{address}");
@@ -1538,16 +1686,52 @@ pub async fn serve(project: PathBuf, open_browser: bool) -> Result<()> {
         .graph
         .attach_workflow(Arc::new(runtime.clone()))
         .await;
+    let monitor = runtime.clone();
+    tokio::spawn(async move {
+        loop {
+            // Reconciliation serializes and persists potentially large workflow
+            // histories. It must not starve TCP authentication and MCP I/O.
+            let reconciliation = monitor.clone();
+            let handle = tokio::runtime::Handle::current();
+            match tokio::task::spawn_blocking(move || {
+                handle.block_on(async {
+                    reconciliation.live_state().await?;
+                    reconciliation.sync_native_workers().await
+                })
+            }).await {
+                Ok(Ok(_)) => {},
+                Ok(Err(error)) => eprintln!("live design reconciliation: {error}"),
+                Err(error) => eprintln!("live design reconciliation task: {error}"),
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    });
     let state = runtime.app.clone();
     let backfill_state = state.clone();
     tokio::spawn(async move {
-        let _ = schedule_project_embeddings(&backfill_state).await;
+        loop {
+            if let Err(error) = schedule_project_embeddings(&backfill_state).await {
+                *backfill_state.embedding_status.write().await = EmbeddingOutcome {
+                    status: "failed".into(),
+                    path: None,
+                    body_hash: None,
+                    diagnostic: Some(error.to_string()),
+                };
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+        }
     });
     let discovery = runtime.discovery(url.clone(), rpc_port);
     let _ownership = project_runtime::DaemonOwnership::acquire(&project, &discovery)?;
     let rpc_runtime = runtime.clone();
     tokio::spawn(async move {
         let _ = project_runtime::serve_private_mcp(rpc_listener, rpc_runtime).await;
+    });
+    let native_runtime = runtime.clone();
+    tokio::spawn(async move {
+        if let Err(error) = project_runtime::serve_native_mcp(native_listener, native_runtime).await {
+            eprintln!("native MCP endpoint failed: {error}");
+        }
     });
     println!("Software Schematic is running at {url}");
     if open_browser {
@@ -1564,6 +1748,7 @@ pub async fn serve(project: PathBuf, open_browser: bool) -> Result<()> {
 }
 
 async fn shutdown_signal(runtime: project_runtime::ProjectRuntime) {
+    let cleanup_runtime = runtime.clone();
     let ctrl_c = async {
         tokio::signal::ctrl_c()
             .await
@@ -1578,29 +1763,10 @@ async fn shutdown_signal(runtime: project_runtime::ProjectRuntime) {
     };
     #[cfg(not(unix))]
     let terminate = std::future::pending::<()>();
-    let idle = async move {
-        loop {
-            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
-            runtime
-                .expire_sessions(
-                    std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .unwrap_or_default()
-                        .as_millis(),
-                )
-                .await;
-            if runtime.idle_for(
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_millis(),
-            ) >= std::time::Duration::from_secs(30 * 60)
-            {
-                break;
-            }
-        }
-    };
-    tokio::select! { _ = ctrl_c => {}, _ = terminate => {}, _ = idle => {} }
+    // A project service outlives individual chats and browser sessions.
+    // Shutdown is explicit through ssw stop or an OS termination signal.
+    tokio::select! { _ = ctrl_c => {}, _ = terminate => {} }
+    let _ = cleanup_runtime.stop_native_workers().await;
 }
 
 async fn list_diagrams(State(state): State<AppState>) -> Result<Json<Vec<String>>> {
@@ -1654,7 +1820,22 @@ async fn read_file(
 
 async fn write_file(
     State(state): State<AppState>,
-    Json(request): Json<WriteRequest>,
+    request: std::result::Result<Json<WriteRequest>, axum::extract::rejection::JsonRejection>,
+) -> std::result::Result<Json<WriteResponse>, Response> {
+    let Json(request) = request.map_err(|rejection| {
+        (rejection.status(), Json(serde_json::json!({
+            "code": "invalidSaveRequest",
+            "error": format!("Diagram save request rejected: {}. Your edits have not been saved; keep this tab open.", rejection.body_text()),
+        }))).into_response()
+    })?;
+    write_file_validated(state, request)
+        .await
+        .map_err(IntoResponse::into_response)
+}
+
+async fn write_file_validated(
+    state: AppState,
+    request: WriteRequest,
 ) -> Result<Json<WriteResponse>> {
     let _write_guard = state.document_write_lock.lock().await;
     let path = state.resolve(&request.path, true)?;
@@ -1933,6 +2114,7 @@ async fn schedule_embedding(state: &AppState, relative: String, body: String) ->
         let owner = match markdown_owner(worker.schematics.as_path(), &relative) {
             Ok(value) => value,
             Err(error) => {
+                worker.embedding_jobs.lock().await.remove(&relative);
                 *worker.embedding_status.write().await = EmbeddingOutcome {
                     status: "failed".into(),
                     path: Some(relative),
@@ -1968,9 +2150,18 @@ async fn schedule_embedding(state: &AppState, relative: String, body: String) ->
                     diagnostic: None,
                 };
             }
-            Ok(false) => {}
+            Ok(false) => {
+                let mut jobs = worker.embedding_jobs.lock().await;
+                if jobs.get(&relative).copied() == Some(generation) {
+                    jobs.remove(&relative);
+                }
+            }
             Err(error) => {
-                worker.embedding_jobs.lock().await.remove(&relative);
+                let mut jobs = worker.embedding_jobs.lock().await;
+                if jobs.get(&relative).copied() == Some(generation) {
+                    jobs.remove(&relative);
+                }
+                drop(jobs);
                 *worker.embedding_status.write().await = EmbeddingOutcome {
                     status: "failed".into(),
                     path: Some(relative),
@@ -2009,12 +2200,20 @@ async fn schedule_project_embeddings(state: &AppState) -> Result<usize> {
             .unwrap()
             .to_string_lossy()
             .replace('\\', "/");
+        // Notes outside diagram/main.md and diagram/docs/<node>.md have no graph owner.
+        let Ok(owner) = markdown_owner(state.schematics.as_path(), &relative) else {
+            continue;
+        };
         let current = parsed.envelope.as_ref().is_some_and(|envelope| {
-            envelope.body_hash == embedding_document::body_hash(&parsed.body)
+            envelope.owner == owner
+                && envelope.body_hash == embedding_document::body_hash(&parsed.body)
                 && envelope.model == schematic_graph::EMBEDDING_MODEL
                 && embedding_document::validate_envelope_shape(envelope).is_ok()
         });
         if !current {
+            if state.embedding_jobs.lock().await.contains_key(&relative) {
+                continue;
+            }
             schedule_embedding(state, relative, parsed.body).await;
             scheduled += 1;
         }
@@ -2622,7 +2821,7 @@ mod tests {
         assert!(
             fs::read_to_string(directory.path().join("AGENTS.md"))
                 .unwrap()
-                .contains("deep interview with frequent small visual proposals")
+                .contains("one live design/build session per chat")
         );
         for skill in ["design", "plan", "build"] {
             let codex_skill = directory
@@ -2642,7 +2841,8 @@ mod tests {
         }
         let codex = fs::read_to_string(directory.path().join(".codex/config.toml")).unwrap();
         assert!(codex.contains("software_schematic"));
-        assert!(codex.contains("command = \"./ssw\""));
+        assert!(codex.contains("url = \"http://127.0.0.1:"));
+        assert!(!codex.contains("command = \"./ssw\""));
         assert!(
             fs::read_to_string(directory.path().join("ssw"))
                 .unwrap()
@@ -2712,7 +2912,14 @@ mod tests {
         let once_codex = String::from_utf8(once_codex).unwrap();
         assert!(once_codex.contains("theme = \"dark\""));
         assert!(once_codex.contains("[mcp_servers.other]"));
-        assert!(once_codex.contains("command = \"./ssw\""));
+        assert!(once_codex.contains("startup_timeout_sec = 240"));
+        let config = once_codex.parse::<toml_edit::DocumentMut>().unwrap();
+        let server = &config["mcp_servers"]["software_schematic"];
+        assert_eq!(server["required"].as_bool(), Some(true));
+        assert_eq!(server["startup_readiness"].as_str(), Some("connection"));
+        assert_eq!(server["default_tools_approval_mode"].as_str(), Some("auto"));
+        assert_eq!(server["url"].as_str(), Some(project_runtime::native_mcp_url(directory.path()).unwrap().as_str()));
+        assert!(server.get("command").is_none());
         assert_eq!(
             diagram_before,
             fs::read(layout.schematics.join("main.cmmn")).unwrap()
@@ -2728,7 +2935,7 @@ mod tests {
         assert!(
             fs::read_to_string(directory.path().join(".codex/skills/design/SKILL.md"))
                 .unwrap()
-                .contains("open_design_workspace")
+                .contains("edit_live_design")
         );
     }
 
@@ -2749,7 +2956,7 @@ mod tests {
         assert!(
             fs::read_to_string(directory.path().join(".codex/skills/design/SKILL.md"))
                 .unwrap()
-                .contains("open_design_workspace")
+                .contains("edit_live_design")
         );
         assert_eq!(
             fs::read_to_string(markdown).unwrap(),
@@ -2888,6 +3095,31 @@ mod tests {
             .unwrap()
             .to_vec();
         (status, bytes)
+    }
+
+    #[tokio::test]
+    async fn malformed_save_returns_actionable_json_without_changing_diagram() {
+        let (directory, _) = initialized();
+        let path = directory.path().join("schematics/main.cmmn");
+        let before = fs::read(&path).unwrap();
+        let router = app(AppState::new(directory.path()).unwrap());
+        for payload in [
+            serde_json::json!({"path":"main.cmmn", "content":"invalid", "revision":1}),
+            serde_json::json!({"path":"main.cmmn", "content":null, "revision":1, "expectedRevision":"missing"}),
+            serde_json::json!({"path":"main.cmmn", "content":"invalid", "revision":"wrong", "expectedRevision":"missing"}),
+        ] {
+            let (status, bytes) = send(router.clone(), "PUT", "/api/file", Some(payload)).await;
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+            let response: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(response["code"], "invalidSaveRequest");
+            assert!(
+                response["error"]
+                    .as_str()
+                    .unwrap()
+                    .contains("keep this tab open")
+            );
+            assert_eq!(fs::read(&path).unwrap(), before);
+        }
     }
 
     #[tokio::test]
@@ -3055,6 +3287,36 @@ mod tests {
         assert!(result.unwrap_err().to_string().contains("injected"));
         assert_eq!(fs::read(diagram_path).unwrap(), diagram_before);
         assert_eq!(fs::read(markdown_path).unwrap(), markdown_physical_before);
+    }
+
+    #[tokio::test]
+    async fn backfill_repairs_moved_document_owners_and_coalesces_active_jobs() {
+        let (directory, layout) = initialized();
+        let state = AppState::new(directory.path()).unwrap();
+        let body = "# Moved document\n";
+        atomic_write(&layout.schematics.join("notes.md"), b"Unconnected notes")
+            .await
+            .unwrap();
+        let envelope = schematic_graph::derive_embedding_envelope(
+            directory.path(),
+            "old/main.cmmn#diagram",
+            body,
+            &schematic_graph::LoadOptions::deterministic_test(),
+        )
+        .unwrap();
+        atomic_write(
+            &layout.schematics.join("main.md"),
+            embedding_document::serialize_markdown(&envelope, body)
+                .unwrap()
+                .as_bytes(),
+        )
+        .await
+        .unwrap();
+        // Hold the worker so a second reconciliation observes the queued job.
+        let permit = state.embedding_slots.clone().acquire_owned().await.unwrap();
+        assert_eq!(schedule_project_embeddings(&state).await.unwrap(), 1);
+        assert_eq!(schedule_project_embeddings(&state).await.unwrap(), 0);
+        drop(permit);
     }
 
     #[tokio::test]
@@ -3773,6 +4035,7 @@ mod tests {
     #[tokio::test]
     async fn chat_proposals_enter_the_same_validated_browser_inbox() {
         let (directory, _) = initialized();
+        fs::write(directory.path().join("schematics/main.cmmn"), r#"<cmmn:definitions xmlns:cmmn="http://www.omg.org/spec/CMMN/20151109/MODEL"><cmmn:planItem id="Task_1" definitionRef="TaskDefinition"/><cmmn:humanTask id="TaskDefinition"/></cmmn:definitions>"#).unwrap();
         let router = app(AppState::new(directory.path()).unwrap());
         let submission = serde_json::json!({
             "request": {
@@ -3805,6 +4068,21 @@ mod tests {
                 }]
             }
         });
+        let mut wrong_case = submission.clone();
+        wrong_case["request"]["snapshot"]["graph"]["nodes"][0]["id"] = "task_1".into();
+        wrong_case["proposal"]["operations"][0]["nodeId"] = "task_1".into();
+        let (status, bytes) = send(
+            router.clone(),
+            "POST",
+            "/api/assistant/inbox",
+            Some(wrong_case),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(
+            String::from_utf8_lossy(&bytes)
+                .contains("Use the exact case-sensitive diagram ID: Task_1")
+        );
         let (status, _) = send(
             router.clone(),
             "POST",

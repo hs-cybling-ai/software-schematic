@@ -1,3 +1,8 @@
+import { conflictReapplyContent } from './core.js';
+import { httpError } from './http-error.js';
+import { createInspectorTabs } from './inspector-tabs.js';
+import { resolvePlanTarget, centerPlanTarget } from './build-plan.js';
+import { createLiveTaskPanel } from './live-task-panel.js';
 import 'bpmn-js/dist/assets/diagram-js.css';
 import 'bpmn-js/dist/assets/bpmn-font/css/bpmn.css';
 import MarkdownIt from 'markdown-it';
@@ -7,7 +12,7 @@ import { createIcons, ArrowUp, BookOpen, ExternalLink, Maximize2, Minimize2, Pen
 import { architecturalName, cmmnFolderForPackageName, cmmnPathForPackageName, compositionBreadcrumbs, compositionFolderForQualifiedName, compositionIdentity, compositionPathFor, diagramKind, documentationPath, isRootDiagram, mergeMarkdown, NODE_STATUSES, normalizeNodeStatus, owningProcessName, packageNameForCmmnPath, projectDocumentTitle, qualifiedSymbolFor, resolveBpmnElementName, resolveCmmnElementName, RevisionQueue, selectProjectAnchor, validatePackageName, validateQualifiedProcessName } from './core.js';
 import { createDiagramAdapter } from './diagram-adapters.ts';
 import { approveProposal, assistantComposerIntent, assertRevertRevision, ASSISTANT_SCHEMA_VERSION, buildContextSnapshot, createProposalBeforeState, DIAGRAM_OPERATION_REGISTRY, executeModelerOperation, isAssistantEligible, proposalGroups, stableRevision, validateProposal } from './assistant.js';
-import { applyNodeStatus, hydrateNodeStatuses, importTabXML, isStatusEligible as isTabStatusEligible, statusFor } from './status-rendering.js';
+import { refreshExecutingNodes, applyNodeStatus, hydrateNodeStatuses, importTabXML, refreshCompletedTab, isStatusEligible as isTabStatusEligible, statusFor } from './status-rendering.js';
 import { saveStatusPresentation } from './save-status.js';
 import { MagicClient, MAGIC_QUESTION_LIMIT, magicNotes, ownedBpmnGraph, prepareMagicProposal, applyMagicGroups } from './magic.js';
 import { ProposalReviews } from './proposal-reviews.js';
@@ -38,16 +43,14 @@ let assistantCapabilities = null;
 let projectAnchorPath = 'main.cmmn';
 let activeRevisionConflict = null;
 const daemonParams = new URLSearchParams(location.search);
-const daemon = daemonParams.get('daemonToken') ? {
-  token: daemonParams.get('daemonToken'), projectId: daemonParams.get('projectId'), generation: daemonParams.get('generation'),
+const daemon = {
+  projectId: daemonParams.get('projectId'), generation: daemonParams.get('generation'),
   sessionId: globalThis.crypto?.randomUUID?.() || `browser-${Date.now()}`, lastEventId: 0, timer: null,
-} : null;
+};
 let runtimeProposal = null;
 const proposalReviews = new ProposalReviews();
 let pendingAssistantReview = null;
 let currentBuildRequest = null;
-let selectedBuildBump = null;
-let selectedBuildBaseVersion = null;
 const queue = new RevisionQueue(writeFile, setSaveState);
 
 const DEFAULT_ACTIVITY_WIDTH = 100;
@@ -142,13 +145,7 @@ const cmmnAssistantModule = {
 async function api(path, options = {}) {
   const response = await fetch(path, options);
   if (!response.ok) {
-    let message = `${response.status} ${response.statusText}`;
-    let detail = null;
-    try { detail = await response.json(); message = detail.error || message; } catch {}
-    const error = new Error(message);
-    error.status = response.status;
-    if (detail) Object.assign(error, detail);
-    throw error;
+    throw await httpError(response);
   }
   if (response.status === 204) return null;
   const type = response.headers.get('content-type') || '';
@@ -156,7 +153,7 @@ async function api(path, options = {}) {
 }
 
 function runtimePath(path, extra = {}) {
-  const query = new URLSearchParams({ token: daemon.token, projectId: daemon.projectId, generation: daemon.generation, ...extra });
+  const query = new URLSearchParams({ ...(daemon.projectId ? { projectId: daemon.projectId } : {}), ...(daemon.generation ? { generation: daemon.generation } : {}), ...extra });
   return `${path}?${query}`;
 }
 
@@ -183,6 +180,11 @@ async function runtimeDecision(kind, diagnostic = null) {
 }
 
 async function reviewRuntimeProposal(record) {
+  record = await api(runtimePath(`/api/runtime/proposals/${encodeURIComponent(record.proposalId)}`));
+  if (record.state === 'conflicted') {
+    showToast(record.diagnostic || 'The saved diagram changed. Ask Codex to submit a replacement proposal.');
+    return;
+  }
   if (!proposalReviews.claim(record)) return;
   try {
     await openDiagram(record.diagramPath);
@@ -210,6 +212,38 @@ $('#assistant-review-pending').addEventListener('click', async () => {
   try { await review(); } catch (error) { offerAssistantReview(review); showToast(error.message); }
 });
 
+let liveState = null;
+const inspectorTabs = createInspectorTabs($('.inspector'));
+async function liveCommand(command) {
+  const result = await api(runtimePath('/api/runtime/live-sessions'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(command) });
+  liveState = await api(runtimePath('/api/runtime/live-sessions')); planPanel.update(liveState);
+    for (const tab of tabs.values()) refreshExecutingNodes(tab, liveState); return result;
+}
+const planPanel = createLiveTaskPanel($('#build-plan-panel'), {
+  command: liveCommand,
+  async navigate(citation) {
+    await openDiagram(citation.diagram);
+    const target = resolvePlanTarget(activeTab.modeler.get('elementRegistry').getAll(), citation.sourceId);
+    if (!target) throw new Error('This node is no longer in the diagram.');
+    activeTab.modeler.get('selection').select(target); centerPlanTarget(activeTab.modeler.get('canvas'), target);
+  },
+});
+
+async function refreshCompletedDiagram(path) {
+  const tab = tabs.get(path);
+  if (!tab) return;
+  const result = await refreshCompletedTab(tab, {
+    isDirty: () => Boolean(tab.diagramTimer || queue.pendingPaths().includes(path)),
+    loadDocument: () => api(`/api/file?path=${encodeURIComponent(path)}`),
+    acceptDocument: (document) => {
+      queue.setBaseRevision(path, document.contentRevision);
+      queue.setBaseContent(path, document.content);
+    },
+  });
+  if (!result.refreshed) showToast('Build updated node statuses. Save or resolve your diagram edits to refresh them.');
+  else if (tab === activeTab) selectedElement = result.selection[0] || null;
+}
+
 async function pollRuntime() {
   if (!daemon) return;
   try {
@@ -218,29 +252,26 @@ async function pollRuntime() {
     for (const block of text.split('\n\n').filter(Boolean)) {
       const id = Number(block.match(/^id: (\d+)/m)?.[1] || 0); const data = block.match(/^data: (.+)$/m)?.[1];
       if (id) daemon.lastEventId = Math.max(daemon.lastEventId, id);
-      if (data) { const event = JSON.parse(data); if (event.kind === 'proposalSubmitted' && event.proposalId) { const record = await api(runtimePath(`/api/runtime/proposals/${encodeURIComponent(event.proposalId)}`)); if (proposalReviews.available(record)) offerAssistantReview(() => reviewRuntimeProposal(record)); } }
+      if (data) { const event = JSON.parse(data); if (event.kind === 'buildNodeStatusChanged' && event.message) await refreshCompletedDiagram(event.message); if (event.kind === 'proposalSubmitted' && event.proposalId) { const record = await api(runtimePath(`/api/runtime/proposals/${encodeURIComponent(event.proposalId)}`)); if (proposalReviews.available(record)) offerAssistantReview(() => reviewRuntimeProposal(record)); } }
     }
-    const plans = await api(runtimePath('/api/runtime/build-plans'));
-    if (currentBuildRequest?.manifest?.planId) {
-      const summary = plans.find((plan) => plan.planId === currentBuildRequest.manifest.planId);
-      if (summary) currentBuildRequest = { ...currentBuildRequest, progress: { ...currentBuildRequest.progress, state: summary.state, progressRevision: summary.progressRevision } };
-    } else if (plans.length) currentBuildRequest = { manifest: { planId: plans[0].planId, scopeLabel: plans[0].scopeLabel, version: plans[0].version }, progress: { state: plans[0].state, progressRevision: plans[0].progressRevision } };
-    renderBuildStatus(currentBuildRequest);
+    liveState = await api(runtimePath('/api/runtime/live-sessions'));
+    planPanel.update(liveState);
+    for (const tab of tabs.values()) refreshExecutingNodes(tab, liveState);
+    renderBuildStatus(planPanel.current());
   } catch (error) {
+    planPanel.offline();
+    for (const tab of tabs.values()) refreshExecutingNodes(tab, null);
     if ([400, 401, 403].includes(error.status)) showToast('Software Schematic daemon changed. Save your work and reload this page.');
   } finally { daemon.timer = globalThis.setTimeout(pollRuntime, 1000); }
 }
 
-function renderBuildStatus(request) {
-  const status = $('#build-status');
-  const state = request?.progress?.state || request?.state || 'designing';
-  const stateLabel = { designing: 'Designing', ready: 'Ready', building: 'Building…', complete: 'Complete', failed: 'Build failed', stale: 'Design changed' }[state] || 'Designing';
-  const scopeLabel = request?.manifest?.scopeLabel;
-  const version = request?.manifest?.version;
-  const label = scopeLabel && version ? `${scopeLabel} v${version} · ${stateLabel}` : stateLabel;
-  status.textContent = label;
-  status.className = `build-status ${state}`;
-  status.title = request?.progress?.diagnostic || request?.diagnostic || label;
+function renderBuildStatus(session) {
+  const count = Object.values(session?.tasks || {}).filter((task) => task.state === 'running' && task.attempt?.acknowledged && task.attempt.leaseUntil > Date.now()).length;
+  const label = !session ? 'Designing' : session.paused ? 'Paused' : count ? `${count} tasks executing` : 'Waiting for tasks or workers';
+  $('#build-status').textContent = label; $('#build-tab-status').textContent = session ? label : '';
+  const play = $('#play-build'); const stopping = (count > 0 || session?.nativeProcessCount > 0) && !session?.paused;
+  play.dataset.running = String(stopping); play.lastElementChild.textContent = stopping ? 'Stop' : 'Play'; play.firstElementChild.textContent = stopping ? '■' : '▶';
+  play.title = stopping ? 'Stop all agents in this session' : 'Start task execution with connected native agents';
 }
 
 async function waitForGraphPublication() {
@@ -257,38 +288,32 @@ $('#play-build').addEventListener('click', async () => {
   if (!daemon) return showToast('Open this project with ./ssw before starting a build.');
   const button = $('#play-build'); button.disabled = true;
   try {
+    const session = planPanel.current();
+    if (button.dataset.running === 'true' && session) { await liveCommand({ action: 'execute', sessionId: session.id, running: false }); renderBuildStatus(planPanel.current()); return; }
+    if (session) {
+      const selectedScope = selectedElement && activeTab ? Object.values(liveState?.nodes || {}).find((n) => n.input.diagram === activeTab.path && (n.input.sourceId === selectedElement.id || n.input.sourceId === selectedElement.businessObject?.definitionRef?.id)) : null;
+      await liveCommand({ action: 'execute', sessionId: session.id, running: true, ...(selectedScope ? { scopeRef: selectedScope.input.id } : {}) }); renderBuildStatus(planPanel.current()); return;
+    }
     for (const tab of tabs.values()) await flushDiagram(tab);
     await flushMarkdown();
     await queue.waitForAll();
     await publishBrowserSession();
     await waitForGraphPublication();
-    currentBuildRequest = await api(runtimePath('/api/runtime/build-plans'), {
-      method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ diagramPath: activeTab.path, selectedEntityRef: selectedElement?.id || null, semanticBump: selectedBuildBump, expectedPriorVersion: selectedBuildBaseVersion }),
-    });
-    selectedBuildBump = null;
-    selectedBuildBaseVersion = null;
-    $('#build-version-controls').classList.add('hidden');
-    for (const control of document.querySelectorAll('[data-build-bump]')) control.setAttribute('aria-pressed', 'false');
-    renderBuildStatus(currentBuildRequest);
-    showToast(`${currentBuildRequest.manifest.scopeLabel} v${currentBuildRequest.manifest.version} is ready to build.`);
-  } catch (error) {
-    const latest = error.message.match(/latest version (\d+\.\d+\.\d+)/i)?.[1];
-    if (latest) selectedBuildBaseVersion = latest;
-    if (/choose major, minor, or fix/i.test(error.message)) $('#build-version-controls').classList.remove('hidden');
-    showToast(error.message);
-  }
+    liveState = await api(runtimePath('/api/runtime/live-sessions'));
+    const node = Object.values(liveState.nodes).find((n) => n.input.diagram === activeTab.path && (selectedElement ? n.input.sourceId === selectedElement.id : /definitions|process|case/i.test(n.input.sourceId)));
+    if (!node) throw new Error('Select a node or pool to attach to the live session.');
+    const current = planPanel.current();
+    // Browser-created sessions have their own stable identity; never impersonate another chat.
+    let chatId = sessionStorage.getItem('ssw-live-chat');
+    if (!chatId) { chatId = crypto.randomUUID(); sessionStorage.setItem('ssw-live-chat', chatId); }
+    await liveCommand({ action: 'start', chatId: current?.chatId || chatId, name: current?.name || node.input.label, scopeRef: node.input.id });
+    await liveCommand({ action: 'execute', sessionId: planPanel.current().id, running: true, scopeRef: node.input.id });
+    renderBuildStatus(planPanel.current());
+    inspectorTabs.select('build-tab');
+    showToast('Live session attached. Open nodes are evaluated by connected workers.');
+  } catch (error) { showToast(error.message); }
   finally { button.disabled = false; }
 });
-
-for (const control of document.querySelectorAll('[data-build-bump]')) {
-  control.setAttribute('aria-pressed', 'false');
-  control.addEventListener('click', () => {
-    selectedBuildBump = control.dataset.buildBump;
-    for (const peer of document.querySelectorAll('[data-build-bump]')) peer.setAttribute('aria-pressed', String(peer === control));
-    $('#play-build').focus();
-  });
-}
 
 async function readFile(path, optional = false) {
   try {
@@ -388,13 +413,14 @@ async function reloadConflictedDocument() {
 async function reapplyConflictedDocument() {
   const conflict = activeRevisionConflict;
   if (!conflict) return;
-  if (conflict.currentRevision && conflict.mergedContent !== null) {
+  const content = conflictReapplyContent(conflict);
+  if (conflict.currentRevision && conflict.path.endsWith('.md') && typeof conflict.mergedContent === 'string') {
     queue.setBaseRevision(conflict.path, conflict.currentRevision);
     queue.setBaseContent(conflict.path, conflict.currentContent);
-    await queue.enqueue(conflict.path, conflict.mergedContent);
+    await queue.enqueue(conflict.path, content);
   } else {
     await readFile(conflict.path);
-    await queue.enqueue(conflict.path, conflict.localContent);
+    await queue.enqueue(conflict.path, content);
   }
   closeRevisionConflict();
 }
@@ -476,6 +502,7 @@ async function openDiagram(path, originPath = null) {
   tabElement.append(tabButton);
   const tab = { path, adapter, modeler, container, tabElement, tabButton, nodeStatuses: new Map(), diagramTimer: null, originPath };
   hydrateNodeStatuses(tab);
+  refreshExecutingNodes(tab, liveState);
   if (!isRootDiagram(path)) {
     const closeButton = document.createElement('button');
     closeButton.className = 'tab-close';
@@ -503,7 +530,7 @@ async function openDiagram(path, originPath = null) {
     event.stopImmediatePropagation();
     openElementComposition(element);
   }, true);
-  eventBus.on('selection.changed', ({ newSelection }) => { if (activeTab === tab) selectElement(newSelection[0] || null); });
+  eventBus.on('selection.changed', ({ newSelection }) => { if (activeTab === tab) { selectElement(newSelection[0] || null); planPanel.selectedNode(tab.path, newSelection[0]?.id, newSelection[0]?.businessObject?.definitionRef?.id); } });
   installReferenceDeletion(tab, { api, flushAll: flushAllDeletionEdits, reconcile: reconcileReferenceDeletion, showError: showToast, manual: () => assistant.phase !== 'applying', historyChanged: syncHistoryControls });
   eventBus.on('commandStack.changed', () => {
     syncHistoryControls();
@@ -632,10 +659,8 @@ function renderBreadcrumbs(diagramPath) {
 }
 
 function selectElement(element) {
+  if (activeTab) planPanel.selectedNode(activeTab.path, element?.id, element?.businessObject?.definitionRef?.id);
   selectedElement = element;
-  selectedBuildBump = null;
-  selectedBuildBaseVersion = null;
-  $('#build-version-controls').classList.add('hidden');
   for (const control of document.querySelectorAll('[data-build-bump]')) control.setAttribute('aria-pressed', 'false');
   updateInspector().catch((error) => showToast(error.message));
 }
@@ -1074,12 +1099,9 @@ function renderProposal(proposal) {
   continueButton.type = 'button';
   continueButton.className = 'secondary-button';
   continueButton.textContent = 'Refine changes';
-  const approveButton = document.createElement('button');
-  approveButton.id = 'assistant-approve';
-  approveButton.type = 'button';
-  approveButton.className = 'primary-button';
-  approveButton.textContent = 'Approve changes';
-  actions.append(continueButton, approveButton);
+  const approvalNote = document.createElement('p');
+  approvalNote.textContent = 'Review and approve the named-node change outline in your controller chat. Approval there updates the saved diagram.';
+  actions.append(continueButton, approvalNote);
   preview.append(actions);
   preview.classList.remove('hidden');
   const thread = $('#assistant-thread');
@@ -1556,7 +1578,7 @@ $('#element-id').addEventListener('change', async (event) => {
     const nodeStatus = normalizeNodeStatus(activeTab?.nodeStatuses.get(oldId));
     await api('/api/rename-documentation', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ diagram_path: activeTab.path, old_id: oldId, new_id: newId }) });
     await updateBusinessProperty('id', newId);
-    if (nodeStatus !== 'open') {
+    if (nodeStatus !== 'closed') {
       activeTab.nodeStatuses.delete(oldId);
       activeTab.nodeStatuses.set(newId, nodeStatus);
     }
@@ -1566,7 +1588,7 @@ $('#element-id').addEventListener('change', async (event) => {
 $('#node-status').addEventListener('change', (event) => {
   if (!activeTab || !isStatusEligible(selectedElement, activeTab)) return;
   const status = normalizeNodeStatus(event.target.value);
-  if (status === 'open') activeTab.nodeStatuses.delete(selectedElement.id);
+  if (status === 'closed') activeTab.nodeStatuses.delete(selectedElement.id);
   else activeTab.nodeStatuses.set(selectedElement.id, status);
   activeTab.adapter.updateStatus(selectedElement, status);
   $('#node-status-meaning').textContent = NODE_STATUSES[status].meaning;
@@ -1806,6 +1828,9 @@ $('#reference-library').addEventListener('click', () => openReferenceLibrary({
 }));
 
 async function initialize() {
+  const localRuntime = await api('/api/runtime/health');
+  daemon.projectId = localRuntime.projectId;
+  daemon.generation = localRuntime.generation;
   document.title = 'Software Schematic';
   try {
     const metadata = await api('/api/project');

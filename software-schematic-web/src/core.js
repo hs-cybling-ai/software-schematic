@@ -240,14 +240,13 @@ export function diagramKind(path) {
 }
 
 export const NODE_STATUSES = Object.freeze({
-  open: Object.freeze({ label: 'Open', color: '#ffffff', meaning: 'No LLM authoring hint.' }),
-  new: Object.freeze({ label: 'New', color: '#62c88a', meaning: 'Create the represented work or content.' }),
-  locked: Object.freeze({ label: 'Locked', color: '#a7adb7', meaning: 'Do not change this node.' }),
-  modify: Object.freeze({ label: 'Modify', color: '#f2a65a', meaning: 'Changes are allowed and expected.' }),
+  open: Object.freeze({ label: 'Open', color: '#62c88a', meaning: 'Evaluate node Markdown and linked context for implementation tasks.' }),
+  'in-progress': Object.freeze({ label: 'In progress', color: '#f2a65a', meaning: 'Node tasks are currently executing.' }),
+  closed: Object.freeze({ label: 'Closed', color: '#ffffff', meaning: 'Do not evaluate until reopened or its design is updated.' }),
 });
 
 export function normalizeNodeStatus(status) {
-  return Object.hasOwn(NODE_STATUSES, status) ? status : 'open';
+  return Object.hasOwn(NODE_STATUSES, status) ? status : 'closed';
 }
 
 export function implementationStatus(businessObject) {
@@ -267,6 +266,14 @@ export function compositionPathFor(element, diagramPath) {
   const name = qualifiedSymbolFor(element, { diagramPath });
   if (memberNameFromElementName(name)) throw new Error('Only a process Name can open a composition');
   return compositionFolderForQualifiedName(name);
+}
+
+export function conflictReapplyContent(conflict) {
+  // Only Markdown has a merge preview. Diagram conflicts retain complete XML.
+  const content = conflict.path.endsWith('.md') && typeof conflict.mergedContent === 'string'
+    ? conflict.mergedContent : conflict.localContent;
+  if (typeof content !== 'string') throw new Error('Local content is unavailable. Keep this tab open; the document has not been saved.');
+  return content;
 }
 
 export class RevisionQueue {
@@ -300,6 +307,7 @@ export class RevisionQueue {
   }
 
   enqueue(path, content) {
+    if (typeof content !== 'string') return Promise.reject(new Error('Save requires complete document content. Keep this tab open; the document has not been saved.'));
     const revision = (this.revisions.get(path) || 0) + 1;
     this.revisions.set(path, revision);
     this.pending.add(path);

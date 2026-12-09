@@ -37,6 +37,19 @@ use std::{
 use std::{future::Future, pin::Pin};
 use tokio::sync::{Mutex, RwLock};
 
+// MCP includes both text and structured content. Retired native worker rows
+// can exceed transport limits even though current session/task data is small.
+// Filter only this cloned read view; the durable store and complete history stay
+// unchanged. Connected workers remain visible even while idle.
+fn compact_live_session_response(mut state: crate::live_sessions::LiveState) -> crate::live_sessions::LiveState {
+    let current: std::collections::BTreeSet<_> = state.sessions.values()
+        .flat_map(|session| session.tasks.values())
+        .filter_map(|task| task.attempt.as_ref())
+        .map(|attempt| attempt.worker_id.clone()).collect();
+    state.workers.retain(|id, _| !id.starts_with("ssw-native-") || current.contains(id));
+    state
+}
+
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct EntityRequest {
@@ -44,6 +57,11 @@ pub struct EntityRequest {
     pub owner_name: Option<String>,
     pub source_id: Option<String>,
     pub name: Option<String>,
+}
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PublicationVerificationRequest {
+    pub documents: Vec<DocumentRevision>,
 }
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -140,7 +158,58 @@ fn default_wait_ms() -> u64 {
     15_000
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct LiveCommandRequest {
+    #[serde(flatten)]
+    pub command: crate::live_sessions::Command,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LiveWaitRequest {
+    pub worker_id: Option<String>,
+    pub session_id: String,
+    pub after_execution_request: Option<u64>,
+    pub timeout_ms: Option<u64>,
+}
+
 pub trait WorkflowBackend: Send + Sync {
+    fn render_live_flow(
+        &self,
+        request: crate::live_design::FlowImageRequest,
+    ) -> Pin<
+        Box<
+            dyn Future<Output = std::result::Result<crate::live_design::FlowImage, String>>
+                + Send
+                + '_,
+        >,
+    >;
+
+    fn edit_live_design(
+        &self,
+        request: crate::live_design::DesignRequest,
+    ) -> Pin<
+        Box<
+            dyn Future<Output = std::result::Result<crate::live_design::DesignResult, String>>
+                + Send
+                + '_,
+        >,
+    >;
+
+    fn live_state(
+        &self,
+    ) -> Pin<
+        Box<
+            dyn Future<Output = std::result::Result<crate::live_sessions::LiveState, String>>
+                + Send
+                + '_,
+        >,
+    >;
+    fn live_command(
+        &self,
+        command: crate::live_sessions::Command,
+    ) -> Pin<Box<dyn Future<Output = std::result::Result<serde_json::Value, String>> + Send + '_>>;
+
     fn open_design_workspace(
         &self,
     ) -> Pin<
@@ -157,7 +226,9 @@ pub trait WorkflowBackend: Send + Sync {
     fn get_proposal(
         &self,
         id: String,
-    ) -> Pin<Box<dyn Future<Output = Option<ProposalRecord>> + Send + '_>>;
+    ) -> Pin<
+        Box<dyn Future<Output = std::result::Result<Option<ProposalRecord>, String>> + Send + '_>,
+    >;
     fn cancel_proposal(
         &self,
         id: String,
@@ -184,6 +255,14 @@ pub trait WorkflowBackend: Send + Sync {
         &self,
         request: BuildPlanClaimRequest,
     ) -> Pin<Box<dyn Future<Output = std::result::Result<BuildPlanRecord, String>> + Send + '_>>;
+    fn control_build_plan(
+        &self,
+        request: crate::delivery_protocol::BuildControlRequest,
+    ) -> Pin<Box<dyn Future<Output = std::result::Result<BuildPlanRecord, String>> + Send + '_>>;
+    fn update_build_permission(
+        &self,
+        update: crate::delivery_protocol::BuildPermissionUpdate,
+    ) -> Pin<Box<dyn Future<Output = std::result::Result<BuildPlanRecord, String>> + Send + '_>>;
     fn build_item_context(
         &self,
         plan_id: String,
@@ -206,6 +285,7 @@ pub trait WorkflowBackend: Send + Sync {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ImplementationContext {
+    pub permission_required_refs: Vec<String>,
     pub grant: crate::delivery_protocol::ImplementationContextGrant,
     pub entities: Vec<crate::schematic_graph::GraphEntity>,
     pub relationships: Vec<crate::schematic_graph::GraphRelation>,
@@ -314,6 +394,12 @@ fn now_epoch_ms() -> u128 {
         .as_millis()
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LiveNodeDefinitionRequest {
+    pub node_ref: String,
+}
+
 #[derive(Clone)]
 pub struct SchematicMcp {
     tool_router: ToolRouter<Self>,
@@ -384,11 +470,12 @@ impl SchematicMcp {
     }
 
     pub fn schedule_name_embeddings(&self) {
+        let Ok(permit) = self.name_embedding_slots.clone().try_acquire_owned() else {
+            return;
+        };
         let server = self.clone();
         tokio::spawn(async move {
-            let Ok(_permit) = server.name_embedding_slots.clone().acquire_owned().await else {
-                return;
-            };
+            let _permit = permit;
             let snapshot = server.state.read().await.clone();
             for (owner, input) in crate::schematic_graph::pending_name_embeddings(&snapshot) {
                 // Coalesce the same durable owner/input; a newer input gets its own job.
@@ -477,7 +564,8 @@ impl SchematicMcp {
                         }
                     }
                 }
-                // Keep the key until input changes to avoid retry loops on unavailable models.
+                // A later reconciliation must retry failures and superseded publications.
+                server.name_embedding_jobs.lock().await.remove(&key);
             }
         });
     }
@@ -493,6 +581,118 @@ impl SchematicMcp {
             .clone()
             .ok_or_else(|| "proposal workflow is unavailable outside the project daemon".into())
     }
+    pub async fn live_inventory(
+        &self,
+    ) -> (
+        Vec<crate::live_sessions::NodeInput>,
+        std::collections::BTreeMap<String, Vec<String>>,
+    ) {
+        use crate::live_sessions::{NodeInput, NodeStatus};
+        let snapshot = self.state.read().await;
+        let mut nodes = Vec::new();
+        let mut scopes = std::collections::BTreeMap::new();
+        let mut related: std::collections::BTreeMap<
+            &str,
+            Vec<&crate::schematic_graph::GraphRelation>,
+        > = std::collections::BTreeMap::new();
+        let mut downward: std::collections::BTreeMap<&str, Vec<&str>> =
+            std::collections::BTreeMap::new();
+        for relation in &snapshot.relations {
+            related.entry(&relation.source).or_default().push(relation);
+            if relation.target != relation.source {
+                related.entry(&relation.target).or_default().push(relation);
+            }
+            if matches!(
+                relation.relation_type.as_str(),
+                "CONTAINS" | "REFERENCES" | "COMPOSES_TO"
+            ) {
+                downward
+                    .entry(&relation.source)
+                    .or_default()
+                    .push(&relation.target);
+            }
+        }
+        for entity in snapshot
+            .entities
+            .values()
+            .filter(|e| e.kind != crate::schematic_graph::EntityKind::DocumentChunk)
+        {
+            let Some(citation) = snapshot.source_map.get(&entity.id) else {
+                continue;
+            };
+            let Some(source_id) = citation.source_id.clone() else {
+                continue;
+            };
+            let relations = related.get(entity.id.as_str()).cloned().unwrap_or_default();
+            let linked_context: Vec<_> = relations
+                .iter()
+                .filter_map(|r| {
+                    snapshot.entities.get(if r.source == entity.id {
+                        &r.target
+                    } else {
+                        &r.source
+                    })
+                })
+                .take(24)
+                .map(|e| format!("{}: {}\n{}", e.id, e.label, e.markdown))
+                .collect();
+            let fingerprint = crate::content_revision(
+                serde_json::to_vec(&(
+                    &entity.label,
+                    &entity.element_type,
+                    &entity.markdown,
+                    &relations,
+                ))
+                .unwrap()
+                .as_slice(),
+            );
+            let status = match entity.implementation_status.map(|s| s.as_str()) {
+                Some("open" | "new" | "modify") => NodeStatus::Open,
+                Some("in-progress") => NodeStatus::InProgress,
+                _ => NodeStatus::Closed,
+            };
+            nodes.push(NodeInput {
+                id: entity.id.clone(),
+                label: entity.label.clone(),
+                element_type: entity.element_type.clone(),
+                evaluation_eligible: entity.kind != EntityKind::Diagram
+                    && !matches!(
+                        entity
+                            .element_type
+                            .rsplit(':')
+                            .next()
+                            .unwrap_or("")
+                            .to_lowercase()
+                            .as_str(),
+                        "definitions" | "process" | "collaboration" | "case" | "caseplanmodel"
+                    ),
+                diagram: citation.diagram.clone(),
+                diagram_revision: snapshot
+                    .source_hashes
+                    .get(&citation.diagram)
+                    .cloned()
+                    .unwrap_or_default(),
+                source_id,
+                markdown: entity.markdown.clone(),
+                fingerprint,
+                status,
+                linked_context,
+            });
+            let mut seen = std::collections::BTreeSet::new();
+            let mut todo = vec![entity.id.clone()];
+            while let Some(id) = todo.pop() {
+                if !seen.insert(id.clone()) {
+                    continue;
+                }
+                if let Some(children) = downward.get(id.as_str()) {
+                    todo.extend(children.iter().map(|id| (*id).to_string()));
+                }
+            }
+            scopes.insert(entity.id.clone(), seen.into_iter().collect());
+        }
+        (nodes, scopes)
+    }
+
     pub async fn summary(&self) -> SnapshotSummary {
         let snapshot = self.state.read().await.clone();
         let mut summary = snapshot.summary.clone();
@@ -543,6 +743,38 @@ impl SchematicMcp {
         self.state.read().await.plan_scope(root_id)
     }
 
+    pub(crate) async fn plan_scope_with_completion(
+        &self,
+        record: &crate::delivery_protocol::BuildPlanRecord,
+    ) -> crate::Result<crate::schematic_graph::PlanScopeEnvelope> {
+        self.state.read().await.plan_scope_with_completion(
+            &record.manifest.scope_ref,
+            &record.evidence.node_status_transitions,
+        )
+    }
+
+    pub(crate) async fn completion_source_revision(
+        &self,
+        record: &crate::delivery_protocol::BuildPlanRecord,
+        diagram: &str,
+    ) -> crate::Result<String> {
+        let snapshot = self.state.read().await;
+        let scope = snapshot.plan_scope_with_completion(
+            &record.manifest.scope_ref,
+            &record.evidence.node_status_transitions,
+        )?;
+        if scope.scope_contract_revision != record.manifest.scope_contract_revision {
+            return Err(crate::Error::Message(
+                "scope changed before node status publication".into(),
+            ));
+        }
+        snapshot
+            .source_hashes
+            .get(diagram)
+            .cloned()
+            .ok_or_else(|| crate::Error::Message("completion diagram is not published".into()))
+    }
+
     pub async fn plan_context(
         &self,
         entity_refs: &std::collections::BTreeSet<String>,
@@ -575,6 +807,46 @@ impl SchematicMcp {
             })
             .collect();
         (entities, relationships, citations)
+    }
+
+    pub async fn build_semantic_context(
+        &self,
+        focused_id: &str,
+        expected_revision: &str,
+        allowed_refs: &std::collections::BTreeSet<String>,
+    ) -> crate::Result<(Vec<crate::schematic_graph::GraphEntity>, bool, String)> {
+        let snapshot = self.state.read().await.clone();
+        if snapshot.summary.revision != expected_revision {
+            return Err(Error::Message(
+                "graph changed while loading build context".into(),
+            ));
+        }
+        let focused = snapshot
+            .entities
+            .get(focused_id)
+            .ok_or_else(|| Error::Message("focused graph node is missing".into()))?;
+        let query = format!(
+            "{}\n{}",
+            focused.label,
+            focused.markdown.chars().take(4000).collect::<String>()
+        );
+        let allowed_refs = allowed_refs.clone();
+        let neighborhood = focused_id.to_owned();
+        tokio::task::spawn_blocking(move || {
+            let matches = snapshot.search(&query, None, &[], Some(&neighborhood), 4, 32)?;
+            Ok((
+                matches
+                    .into_iter()
+                    .filter(|hit| allowed_refs.contains(&hit.owner.id))
+                    .take(8)
+                    .map(|hit| hit.owner)
+                    .collect(),
+                snapshot.summary.vector_ready,
+                snapshot.summary.retrieval_mode.clone(),
+            ))
+        })
+        .await
+        .map_err(|error| Error::Message(format!("build context retrieval failed: {error}")))?
     }
 
     async fn enqueue_refresh(
@@ -646,6 +918,55 @@ impl SchematicMcp {
     /// same snapshot.
     pub async fn refresh_status_public(&self) -> GraphRefreshOutcome {
         self.refresh_status().await
+    }
+
+    /// Success means the exact authored revisions are in the published graph.
+    pub async fn verify_live_documents(
+        &self,
+        documents: &[crate::delivery_protocol::DocumentRevision],
+    ) -> crate::Result<()> {
+        // Large projects can take longer than 30s to publish (including queued
+        // refreshes). Keep the wait bounded while accommodating observed 38s refreshes.
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(120);
+        loop {
+            {
+                let snapshot = self.state.read().await;
+                if documents.iter().all(|document| {
+                    snapshot.source_manifest.documents.get(&document.path)
+                        == Some(&document.revision)
+                }) {
+                    return Ok(());
+                }
+            }
+            let outcome = self.refresh_status_public().await;
+            let timed_out = tokio::time::Instant::now() >= deadline;
+            if matches!(
+                outcome.status,
+                GraphRefreshStatus::Failed
+                    | GraphRefreshStatus::Rejected
+                    | GraphRefreshStatus::NotRunning
+            ) || timed_out
+            {
+                return Err(crate::Error::Message(format!(
+                    "Design files were saved, but live model publication could not be verified: {}. Do not report completion; read the current model before retrying.",
+                    if timed_out {
+                        format!(
+                            "publication verification timed out after 120 seconds (refresh {:?}); use verify_live_publication to check the saved edits without applying them again{}",
+                            outcome.status,
+                            outcome
+                                .diagnostic
+                                .map(|diagnostic| format!("; {diagnostic}"))
+                                .unwrap_or_default()
+                        )
+                    } else {
+                        outcome.diagnostic.unwrap_or_else(|| {
+                            "published revisions do not match saved revisions".into()
+                        })
+                    }
+                )));
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
     }
 
     async fn run_refresh_worker(self) {
@@ -840,6 +1161,174 @@ impl SchematicMcp {
 #[tool_router]
 impl SchematicMcp {
     #[tool(
+        description = "Wait up to 20 seconds for ready work or a Play/build execution request in the current session. Use from native background workers/coordinator, not as a user-facing gate. Returns on ready work, changed execution request, stop, or timeout; no plan or design validation."
+    )]
+    async fn wait_for_live_work(
+        &self,
+        Parameters(request): Parameters<LiveWaitRequest>,
+    ) -> std::result::Result<Json<serde_json::Value>, String> {
+        let backend = self.workflow_backend().await?;
+        let deadline = tokio::time::Instant::now()
+            + std::time::Duration::from_millis(request.timeout_ms.unwrap_or(15_000).min(20_000));
+        loop {
+            let state = backend.live_state().await?;
+            let session = state
+                .sessions
+                .get(&request.session_id)
+                .ok_or_else(|| "live session not found".to_string())?;
+            let paused = session.paused
+                && !(request.worker_id.is_some()
+                    && request.worker_id == session.connected_claim_worker);
+            let ready = !paused
+                && session
+                    .tasks
+                    .values()
+                    .filter(|t| t.attempt.is_some())
+                    .count()
+                    < session.concurrency
+                && session.tasks.values().any(|t| {
+                    t.state == crate::live_sessions::TaskState::Pending
+                        && !t.needs_evaluation
+                        && t.depends_on.iter().all(|id| {
+                            session.tasks.get(id).is_some_and(|d| {
+                                d.state == crate::live_sessions::TaskState::Complete
+                            })
+                        })
+                });
+            if paused
+                || ready
+                || request
+                    .after_execution_request
+                    .is_some_and(|r| r != session.execution_request)
+                || tokio::time::Instant::now() >= deadline
+            {
+                return Ok(Json(
+                    serde_json::json!({"sessionId":session.id,"executionRequest":session.execution_request,"paused":paused,"nativePaused":session.paused,"connectedClaimWorker":session.connected_claim_worker,"ready":ready,"questions":session.questions.values().filter(|q|q.answer.is_none()).collect::<Vec<_>>()}),
+                ));
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        }
+    }
+
+    #[tool(
+        description = "Render the actual saved BPMN flow as an SVG image artifact for chat, with diagram revision and green/open, orange/in-progress, white/closed colors. Use after large design changes. This reads saved DI and never gates code execution; unsupported diagrams return a rendering limitation."
+    )]
+    async fn render_live_flow(
+        &self,
+        Parameters(request): Parameters<crate::live_design::FlowImageRequest>,
+    ) -> std::result::Result<Json<crate::live_design::FlowImage>, String> {
+        self.workflow_backend()
+            .await?
+            .render_live_flow(request)
+            .await
+            .map(Json)
+    }
+
+    #[tool(
+        description = "Read the current live node definition before LLM editing: label, type, Markdown, linked context, and published document revisions. Revise with edit_live_design preview, publish with expectedRevisions, and read this node again to verify the result. No filesystem editing."
+    )]
+    async fn get_live_node_definition(
+        &self,
+        Parameters(request): Parameters<LiveNodeDefinitionRequest>,
+    ) -> std::result::Result<Json<serde_json::Value>, String> {
+        let (nodes, _) = self.live_inventory().await;
+        let node = nodes
+            .into_iter()
+            .find(|node| node.id == request.node_ref)
+            .ok_or_else(|| "node not found in the published live model".to_string())?;
+        let snapshot = self.state.read().await;
+        Ok(Json(serde_json::json!({
+            "node": node,
+            "expectedRevisions": snapshot.source_manifest.documents,
+            "graphRevision": snapshot.summary.revision,
+        })))
+    }
+
+    #[tool(
+        description = "Preview/apply typed chat design updates with no browser or web click. First use apply:false with scopeChanges keyed by canonical node reference, each containing concise human design-language behavior changes. Return an outline grouped by node names, never show IDs/revisions/paths/technical jargon in the developer approval. The preview also returns internal document revisions and document revisions; after developer authorization of that named-node outline in chat, use apply:true with those expectedRevisions. Update node labels/Markdown, open/close or remove nodes, create a linked BPMN process from a business-model anchor with named system pool/configuration/steps/flows, add system pools and BPMN tasks, or connect flows. Use addBpmnElement for typed tasks/events/gateways and connectBpmnEdge for sequence/message flows. BPMN process creation and structural node/pool/edge additions or removals automatically require bpmn-auto-layout once per affected diagram before both preview and apply; no separate reset call is needed. The service preserves authored semantic content and attached Markdown during layout. Pools and message flows use collaboration-aware layout; sequence flows remain inside their process, message endpoints must be activities/events/pools in different pools of the same collaboration, and the engine chooses all pool bounds, routes, docking and label geometry. Unsupported diagrams or unavailable/failed engines reject the whole structural transaction before saving; never fall back to custom geometry. Label/Markdown/status-only updates preserve layout. resetBpmnLayout takes diagramRef and optional reflow:true to use bpmn-auto-layout (requires Node.js 22.12+) to automatically arrange flat acyclic processes and collaborations with multiple pools and message flows, retaining empty/black-box pools and fitting each container; without reflow preserve node centers. Restore default 36px event and 50px gateway sizes, preserve centers and semantic content, and automatically route/dock saved edges without caller geometry. Layout-only resets do not reopen nodes or bind build tasks. All design writes must use this MCP tool; never edit files directly as a fallback. Applied success requires liveModelVerified:true after published revisions match saved revisions. Read the current live model back before reporting completion. Saved edits reopen nodes for evaluation. No raw XML input."
+    )]
+    async fn edit_live_design(
+        &self,
+        Parameters(request): Parameters<crate::live_design::DesignRequest>,
+    ) -> std::result::Result<Json<crate::live_design::DesignResult>, String> {
+        self.workflow_backend()
+            .await?
+            .edit_live_design(request)
+            .await
+            .map(Json)
+    }
+
+    #[tool(
+        description = "Read-only recovery after a saved-but-unverified design edit. Supply the exact saved document revisions, or current expectedRevisions from get_live_node_definition after checking the intended design in readback. Wait up to 120 seconds for those exact revisions in the published graph, and verify they still match disk. Returns liveModelVerified:true only on exact agreement. Does not save files, queue refreshes, start work, or apply edits again; it verifies current publication, not an earlier edit's task binding."
+    )]
+    async fn verify_live_publication(
+        &self,
+        Parameters(request): Parameters<PublicationVerificationRequest>,
+    ) -> std::result::Result<Json<serde_json::Value>, String> {
+        if request.documents.is_empty() {
+            return Err("publication verification requires at least one document".into());
+        }
+        let check_saved = || -> SswResult<()> {
+            for document in &request.documents {
+                let path = validate_changed_path(&self.project, &document.path)?;
+                if durable_document_revision(&self.project, &path)? != document.revision {
+                    return Err(Error::Message(format!(
+                        "saved revision does not match requested revision for {path}"
+                    )));
+                }
+            }
+            Ok(())
+        };
+        check_saved().map_err(|error| error.to_string())?;
+        self.verify_live_documents(&request.documents)
+            .await
+            .map_err(|error| error.to_string())?;
+        // Recheck both under the document lock: a later edit must not turn an
+        // earlier published snapshot into a false recovery success.
+        let lock = self
+            .name_source_write_lock
+            .read()
+            .map_err(|_| "document lock registry poisoned")?
+            .clone();
+        let _guard = lock.lock().await;
+        check_saved().map_err(|error| error.to_string())?;
+        let snapshot = self.state.read().await;
+        if request.documents.iter().any(|document| {
+            snapshot.source_manifest.documents.get(&document.path) != Some(&document.revision)
+        }) {
+            return Err("published revisions changed during verification; read the current model before retrying".into());
+        }
+        Ok(Json(serde_json::json!({
+            "liveModelVerified": true,
+            "graphRevision": snapshot.summary.revision,
+            "documents": request.documents,
+        })))
+    }
+
+    #[tool(
+        description = "Read this project's live chat sessions, node-linked tasks, current and connected workers, and controller questions. Idle historical native workers remain in durable history and are omitted from this live response. Historical plans are read-only and never select work."
+    )]
+    async fn get_live_sessions(
+        &self,
+    ) -> std::result::Result<Json<crate::live_sessions::LiveState>, String> {
+        self.workflow_backend().await?.live_state().await.map(compact_live_session_response).map(Json)
+    }
+
+    #[tool(
+        description = "Open a controller session additively; addGoal (setGoal is an additive compatibility alias); listGoals; refocusGoal by goalId; replaceGoals by explicit goalIds; completeGoal with evidence; addGoalTask without inventing a design node (optional systemRefs must be BPMN pools); start/add design scope; register a connected Codex/Dot/local worker; claim ready tasks; acknowledge actual activity; submit focused results; yield a question; answer from the controller/app; or execute (running:true starts background workers exactly like Play/$build; running:false stops the session). Claim and execute optionally accept one taskId or scopeRef; omitted selectors preserve whole-session behavior. Opening a node evaluates its Markdown and linked context. Use protocol live-1; no plans or versions."
+    )]
+    async fn control_live_session(
+        &self,
+        Parameters(request): Parameters<LiveCommandRequest>,
+    ) -> std::result::Result<Json<serde_json::Value>, String> {
+        self.workflow_backend()
+            .await?
+            .live_command(request.command)
+            .await
+            .map(Json)
+    }
+
+    #[tool(
         description = "Discover versioned diagram-delivery capabilities before a design, plan, or build workflow writes anything."
     )]
     async fn get_delivery_capabilities(&self) -> Json<CapabilityManifest> {
@@ -855,12 +1344,14 @@ impl SchematicMcp {
                 "durableInterviews".into(),
                 "liveDiagramProposals".into(),
                 "proposalDecisionWaits".into(),
-                "playToBuild".into(),
-                "versionedBuildPlans".into(),
-                "naturalLanguagePlanScope".into(),
-                "sequentialBuildClaims".into(),
-                "generatedImplementationContracts".into(),
                 "guidedDesignWorkspace".into(),
+                "liveDesignSessions".into(),
+                "automaticBpmnLayout".into(),
+                "bpmnCollaborationLayout".into(),
+                "chatDesignUpdates".into(),
+                "concurrentTaskClaims".into(),
+                "controllerQuestions".into(),
+                "threeStateNodeLifecycle".into(),
             ],
         })
     }
@@ -919,7 +1410,7 @@ impl SchematicMcp {
     }
 
     #[tool(
-        description = "Submit a typed revision-bound diagram proposal to the live browser review inbox. This never approves or applies the proposal."
+        description = "Submit a nonempty, typed, revision-bound proposal to the browser review inbox. Use exact case-sensitive element IDs from the saved diagram, including CMMN plan item IDs. Use lowerCamelCase for task and event member names after #. Correct validation errors and resubmit before reporting that a proposal is ready. Submission does not apply edits."
     )]
     async fn submit_diagram_proposal(
         &self,
@@ -941,7 +1432,7 @@ impl SchematicMcp {
         self.workflow_backend()
             .await?
             .get_proposal(request.proposal_id)
-            .await
+            .await?
             .map(Json)
             .ok_or_else(|| "proposal not found".into())
     }
@@ -962,7 +1453,7 @@ impl SchematicMcp {
         loop {
             let record = backend
                 .get_proposal(request.proposal_id.clone())
-                .await
+                .await?
                 .ok_or_else(|| "proposal not found".to_string())?;
             if record.state_revision > request.after_state_revision
                 || tokio::time::Instant::now() >= deadline
@@ -1021,9 +1512,7 @@ impl SchematicMcp {
         }
     }
 
-    #[tool(
-        description = "Mark the current Play request as building against its diagram and graph revisions."
-    )]
+    #[allow(dead_code)]
     async fn start_build(
         &self,
         Parameters(request): Parameters<BuildStartRequest>,
@@ -1041,9 +1530,7 @@ impl SchematicMcp {
         ))
     }
 
-    #[tool(
-        description = "Complete or fail the current Play request with bounded changed-path and check evidence."
-    )]
+    #[allow(dead_code)]
     async fn complete_build(
         &self,
         Parameters(update): Parameters<BuildUpdate>,
@@ -1059,9 +1546,7 @@ impl SchematicMcp {
         ))
     }
 
-    #[tool(
-        description = "Resolve a natural-language diagram scope and create the same immutable versioned build plan used by browser Play. Ambiguous matches return a short deterministic candidate list without creating a plan."
-    )]
+    #[allow(dead_code)]
     async fn create_build_plan(
         &self,
         Parameters(request): Parameters<CreateBuildPlanFromIntentRequest>,
@@ -1098,6 +1583,7 @@ impl SchematicMcp {
             }));
         };
         let create = CreateBuildPlanRequest {
+            chat: request.chat,
             protocol_version: request.protocol_version,
             project_id: request.project_id,
             diagram_path: selected.citation.diagram.clone(),
@@ -1119,7 +1605,9 @@ impl SchematicMcp {
         }))
     }
 
-    #[tool(description = "List build plans in deterministic order with open plans first.")]
+    #[tool(
+        description = "List saved plans grouped by stable chat identity. isCurrent identifies the active plan within each chat. Viewing a chat never changes execution."
+    )]
     async fn list_build_plans(&self) -> std::result::Result<Json<Vec<BuildPlanSummary>>, String> {
         Ok(Json(
             self.workflow_backend().await?.list_build_plans().await,
@@ -1165,9 +1653,7 @@ impl SchematicMcp {
         }
     }
 
-    #[tool(
-        description = "Compare-and-swap claim the next dependency-ready work item. Only one item may be active per plan."
-    )]
+    #[allow(dead_code)]
     async fn claim_next_build_item(
         &self,
         Parameters(request): Parameters<BuildPlanClaimRequest>,
@@ -1180,8 +1666,49 @@ impl SchematicMcp {
         ))
     }
 
+    #[allow(dead_code)]
+    async fn control_build_plan(
+        &self,
+        Parameters(request): Parameters<crate::delivery_protocol::BuildControlRequest>,
+    ) -> std::result::Result<Json<BuildPlanRecord>, String> {
+        Ok(Json(
+            self.workflow_backend()
+                .await?
+                .control_build_plan(request)
+                .await?,
+        ))
+    }
+
     #[tool(
-        description = "Load claim-bound focused implementation context, exclusions, and completed evidence for the active work item."
+        description = "Read up to 50 correlated execution events after a plan revision. Events exclude full tool output and reasoning transcripts."
+    )]
+    async fn get_build_plan_events(
+        &self,
+        Parameters(request): Parameters<crate::delivery_protocol::BuildEventsRequest>,
+    ) -> std::result::Result<Json<crate::delivery_protocol::BuildEventsPage>, String> {
+        let record = self
+            .workflow_backend()
+            .await?
+            .get_build_plan(request.plan_id)
+            .await?;
+        Ok(Json(record.event_page(request.after)))
+    }
+
+    #[allow(dead_code)]
+    async fn update_build_permission(
+        &self,
+        Parameters(update): Parameters<crate::delivery_protocol::BuildPermissionUpdate>,
+    ) -> std::result::Result<Json<BuildPlanRecord>, String> {
+        Ok(Json(
+            self.workflow_backend()
+                .await?
+                .update_build_permission(update)
+                .await?,
+        ))
+    }
+
+    #[tool(
+        description = "Load claim-bound context for the active node's anchored task group, local graph connections, scoped semantic matches, and dependency evidence. Developer modification status is permission only; execution progress is tracked separately per plan and node."
     )]
     async fn get_build_item_context(
         &self,
@@ -1195,9 +1722,7 @@ impl SchematicMcp {
         ))
     }
 
-    #[tool(
-        description = "Record bounded evidence and complete or fail the currently claimed work item."
-    )]
+    #[allow(dead_code)]
     async fn record_build_item_result(
         &self,
         Parameters(request): Parameters<BuildItemResultRequest>,
@@ -1216,9 +1741,7 @@ impl SchematicMcp {
         ))
     }
 
-    #[tool(
-        description = "Complete a build plan after every work item is complete and record the published graph revision plus integration checks."
-    )]
+    #[allow(dead_code)]
     async fn complete_build_plan(
         &self,
         Parameters(request): Parameters<CompleteBuildPlanRequest>,
@@ -1234,9 +1757,7 @@ impl SchematicMcp {
         ))
     }
 
-    #[tool(
-        description = "Publish a plan- and claim-bound edge/event implementation contract to its server-derived document path."
-    )]
+    #[allow(dead_code)]
     async fn publish_generated_contract(
         &self,
         Parameters(submission): Parameters<GeneratedContractSubmission>,
@@ -1304,7 +1825,7 @@ impl SchematicMcp {
     }
 
     #[tool(
-        description = "Return deterministic, revision-bound implementation context for an explicitly authorized new/modify entity set."
+        description = "Return deterministic, revision-bound implementation context for unlocked candidates. Open context is read-only until the claimed build permission workflow records explicit approval."
     )]
     async fn get_implementation_context(
         &self,
@@ -1335,7 +1856,7 @@ impl SchematicMcp {
                 .ok_or_else(|| format!("unknown implementation entity: {id}"))?;
             if !entity.development_scope_eligible {
                 return Err(format!(
-                    "entity is not eligible for implementation (expected new/modify): {id}"
+                    "entity is not eligible for implementation context (locked or unsupported): {id}"
                 ));
             }
             entities.push(entity.clone());
@@ -1364,13 +1885,28 @@ impl SchematicMcp {
             .collect::<Vec<_>>();
         let encoded = serde_json::to_vec(&(&entities, &relationships, &citations)).unwrap();
         let contract_revision = format!("sha256:{:x}", Sha256::digest(encoded));
+        let permission_required_refs = entities
+            .iter()
+            .filter(|entity| {
+                !entity.implementation_status.is_some_and(|status| {
+                    status.modification_policy()
+                        == crate::delivery_protocol::ModificationPolicy::Automatic
+                })
+            })
+            .map(|entity| entity.id.clone())
+            .collect::<Vec<_>>();
         Ok(Json(ImplementationContext {
+            permission_required_refs: permission_required_refs.clone(),
             grant: crate::delivery_protocol::ImplementationContextGrant {
                 protocol_version: DELIVERY_PROTOCOL_VERSION.into(),
                 project_id: snapshot.summary.project_id.clone(),
                 graph_revision: snapshot.summary.revision.clone(),
                 source_manifest_revision: snapshot.summary.source_manifest_revision.clone(),
-                entity_refs: request.entity_refs,
+                entity_refs: request
+                    .entity_refs
+                    .into_iter()
+                    .filter(|id| !permission_required_refs.contains(id))
+                    .collect(),
             },
             entities,
             relationships,
@@ -1408,7 +1944,7 @@ impl SchematicMcp {
     }
 
     #[tool(
-        description = "Resolve natural proposal language to a confident new/modify root and authorized development scope. Returns candidates instead of guessing when ambiguous."
+        description = "Resolve natural proposal language to an unlocked root and conditional development scope. Open candidates require explicit permission before modification. Returns candidates instead of guessing when ambiguous."
     )]
     async fn resolve_development_scope(
         &self,
@@ -1470,7 +2006,7 @@ impl SchematicMcp {
 #[tool_handler(router=self.tool_router)]
 impl ServerHandler for SchematicMcp {
     fn get_info(&self) -> ServerInfo {
-        ServerInfo::new(ServerCapabilities::builder().enable_tools().build()).with_instructions("Project-local Software Schematic delivery service. Verify project identity and get_delivery_capabilities first. Planning resolves only reachable diagram entities and creates immutable versioned manifests; build work must be claimed and completed one item at a time. Graph queries are read-only; synchronize_documents accepts only confined durable document identities and revisions, and the server reads source content itself. Only new/modify entities are implementation targets; open/locked entities are context only. Plan tools never grant raw-path, graph-mutation, executable-payload, or proposal-approval authority.")
+        ServerInfo::new(ServerCapabilities::builder().enable_tools().build()).with_instructions("Project-local live Software Schematic service. Verify project identity and read get_live_sessions. Use control_live_session for one current task set per chat, concurrent native workers, truthful activity, focused results, and controller questions. Use edit_live_design to preview changes in design language and apply developer-authorized changes in chat without a web action. Open/green means evaluate; in-progress/orange means actual task execution; closed/white means skip until updated. Implement exactly the node Markdown and linked design with minimal code/documentation; do not invent persistence, failure flows, or hardening. When a question is required the controller asks in chat and the worker takes another ready task. No Play, browser approval, version selection, or custom remote execution API is required. Historical plans are read-only. Graph queries remain read-only and typed design updates accept no raw XML.")
     }
 }
 
@@ -1562,6 +2098,30 @@ mod tests {
     use std::fs;
     use std::time::Duration;
     use tempfile::tempdir;
+
+    #[test]
+    fn live_session_response_keeps_tasks_and_history_without_idle_native_worker_payload() {
+        use crate::live_sessions::{Command, Store, Worker};
+        let dir=tempdir().unwrap();
+        let mut store=Store::open(dir.path(), "transport-test").unwrap();
+        let opened=store.command(Command::Open{chat_id:"chat".into(),name:"Build".into(),goal:"Keep original fixture".into()}).unwrap();
+        let session=opened["sessionId"].as_str().unwrap().to_string();
+        store.command(Command::AddGoal{session_id:session.clone(),goal:"Run full storage E2E".into()}).unwrap();
+        let task=store.command(Command::AddGoalTask{session_id:session.clone(),scope_of_change:"run".into(),description:"Run documented test".into(),system_refs:vec![],depends_on:vec![]}).unwrap();
+        store.command(Command::RegisterWorker{worker_id:"ssw-native-current".into(),provider:"codex".into(),capacity:1,remote:false}).unwrap();
+        store.command(Command::Claim{session_id:session,worker_id:"ssw-native-current".into(),task_id:Some(task["taskId"].as_str().unwrap().into()),scope_ref:None}).unwrap();
+        for id in (0..1000).map(|i|format!("ssw-native-idle-{i}")).chain(["connected-idle".to_string()]) {
+            store.state.workers.insert(id.clone(),Worker{reasoning_effort:"low".into(),id,provider:"codex".into(),capacity:1,remote:false,last_contact:0});
+        }
+        let original=serde_json::to_value(&store.state).unwrap();
+        let view=compact_live_session_response(store.state.clone());
+        assert_eq!(view.workers.len(),2);
+        assert!(view.workers.contains_key("ssw-native-current"));
+        assert!(view.workers.contains_key("connected-idle"));
+        assert_eq!(serde_json::to_value(&view.sessions).unwrap(),original["sessions"]);
+        assert_eq!(serde_json::to_value(&store.state).unwrap(),original,"read filtering must never mutate durable history");
+        assert!(serde_json::to_vec(&view).unwrap().len()<serde_json::to_vec(&store.state).unwrap().len()/2);
+    }
 
     #[derive(Default)]
     struct UnexpectedLauncher;
@@ -1711,6 +2271,142 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn publication_verification_waits_for_refresh_beyond_thirty_seconds() {
+        let directory = fixture();
+        let mut options = LoadOptions::deterministic_test();
+        // Production SDKDomainAccess publication took 38s; the old 30s
+        // verifier incorrectly reported a revision mismatch during processing.
+        options.refresh_delay = std::time::Duration::from_secs(31);
+        let server = SchematicMcp::load(directory.path(), options).unwrap();
+        let path = directory.path().join("schematics/docs/Checkout.md");
+        fs::write(&path, "Updated design awaiting slow publication.\n").unwrap();
+        let documents = vec![DocumentRevision {
+            path: "docs/Checkout.md".into(),
+            revision: crate::content_revision(&fs::read(path).unwrap()),
+        }];
+        server
+            .notify_document_changed("docs/Checkout.md", DocumentChangeKind::Replaced)
+            .await;
+        server.verify_live_documents(&documents).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn publication_verification_requires_exact_live_revisions() {
+        let directory = fixture();
+        let server =
+            SchematicMcp::load(directory.path(), LoadOptions::deterministic_test()).unwrap();
+        let documents = server
+            .state
+            .read()
+            .await
+            .source_manifest
+            .documents
+            .iter()
+            .map(
+                |(path, revision)| crate::delivery_protocol::DocumentRevision {
+                    path: path.clone(),
+                    revision: revision.clone(),
+                },
+            )
+            .collect::<Vec<_>>();
+        assert!(!documents.is_empty());
+        server.verify_live_documents(&documents).await.unwrap();
+        *server.refresh.status.write().await =
+            GraphRefreshOutcome::not_running("publication unavailable");
+        let mut unpublished = documents;
+        unpublished[0].revision = "sha256:unpublished".into();
+        let diagnostic = server
+            .verify_live_documents(&unpublished)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(diagnostic.contains("saved"));
+        assert!(diagnostic.contains("Do not report completion"));
+        let (nodes, _) = server.live_inventory().await;
+        let node = nodes.first().unwrap();
+        let definition = server
+            .get_live_node_definition(Parameters(LiveNodeDefinitionRequest {
+                node_ref: node.id.clone(),
+            }))
+            .await
+            .unwrap()
+            .0;
+        assert_eq!(definition["node"]["label"], node.label);
+        assert!(definition["expectedRevisions"].is_object());
+    }
+
+    #[tokio::test]
+    async fn publication_recovery_is_read_only_and_rejects_disk_or_graph_mismatch() {
+        let directory = fixture();
+        let server =
+            SchematicMcp::load(directory.path(), LoadOptions::deterministic_test()).unwrap();
+        let path = "docs/Checkout.md";
+        let file = directory.path().join("schematics").join(path);
+        let before = fs::read(&file).unwrap();
+        let original = DocumentRevision {
+            path: path.into(),
+            revision: durable_document_revision(directory.path(), path).unwrap(),
+        };
+        let status = serde_json::to_value(server.refresh_status_public().await).unwrap();
+        let verified = server
+            .verify_live_publication(Parameters(PublicationVerificationRequest {
+                documents: vec![original.clone()],
+            }))
+            .await
+            .unwrap()
+            .0;
+        assert_eq!(verified["liveModelVerified"], true);
+        assert_eq!(fs::read(&file).unwrap(), before);
+        assert_eq!(
+            serde_json::to_value(server.refresh_status_public().await).unwrap(),
+            status
+        );
+        assert!(
+            server
+                .verify_live_publication(Parameters(PublicationVerificationRequest {
+                    documents: vec![]
+                }))
+                .await
+                .err()
+                .unwrap()
+                .contains("at least one")
+        );
+        // A previously published revision cannot verify a later independent save.
+        fs::write(&file, "A different saved design.").unwrap();
+        assert!(
+            server
+                .verify_live_publication(Parameters(PublicationVerificationRequest {
+                    documents: vec![original]
+                }))
+                .await
+                .err()
+                .unwrap()
+                .contains("saved revision does not match")
+        );
+        // Matching the disk alone cannot verify an unpublished document either.
+        *server.refresh.status.write().await =
+            GraphRefreshOutcome::not_running("publication unavailable");
+        let saved = DocumentRevision {
+            path: path.into(),
+            revision: durable_document_revision(directory.path(), path).unwrap(),
+        };
+        assert!(
+            server
+                .verify_live_publication(Parameters(PublicationVerificationRequest {
+                    documents: vec![saved]
+                }))
+                .await
+                .err()
+                .unwrap()
+                .contains("publication unavailable")
+        );
+        assert_eq!(
+            fs::read_to_string(file).unwrap(),
+            "A different saved design."
+        );
+    }
+
+    #[tokio::test]
     async fn advertises_query_only_tools_and_resolves_scope() {
         let directory = fixture();
         let server =
@@ -1723,6 +2419,12 @@ mod tests {
             .collect();
         for expected in [
             "get_project_model",
+            "get_live_node_definition",
+            "get_live_sessions",
+            "control_live_session",
+            "edit_live_design",
+            "verify_live_publication",
+            "render_live_flow",
             "get_entity",
             "resolve_development_scope",
             "get_neighbors",
@@ -1731,15 +2433,10 @@ mod tests {
             "synchronize_documents",
             "get_implementation_context",
             "open_design_workspace",
-            "create_build_plan",
             "list_build_plans",
             "get_build_plan",
             "wait_for_build_plan",
-            "claim_next_build_item",
             "get_build_item_context",
-            "record_build_item_result",
-            "complete_build_plan",
-            "publish_generated_contract",
         ] {
             assert!(names.contains(&expected.into()));
         }
@@ -1748,7 +2445,7 @@ mod tests {
         assert_eq!(summary.project_id, "mcp-fixture");
         let scope = server
             .resolve_development_scope(Parameters(ScopeRequest {
-                proposal: "improve checkout order submission".into(),
+                proposal: "Checkout".into(),
                 root_id: None,
                 limit: 20,
             }))
@@ -1772,6 +2469,8 @@ mod tests {
                 .features
                 .contains(&"guidedDesignWorkspace".into())
         );
+        assert!(capabilities.features.contains(&"automaticBpmnLayout".into()));
+        assert!(capabilities.features.contains(&"bpmnCollaborationLayout".into()));
         let open_tool = server
             .tool_router
             .list_all()
@@ -1788,21 +2487,23 @@ mod tests {
             "record_build_item_result",
             "publish_generated_contract",
         ] {
+            assert!(!names.contains(&tool_name.into()));
+        }
+        for tool_name in [
+            "control_live_session",
+            "edit_live_design",
+            "render_live_flow",
+        ] {
             let tool = server
                 .tool_router
                 .list_all()
                 .into_iter()
-                .find(|tool| tool.name == tool_name)
+                .find(|t| t.name == tool_name)
                 .unwrap();
-            let schema = serde_json::to_string(&tool.input_schema)
-                .unwrap()
-                .to_ascii_lowercase();
-            for forbidden in ["command", "rawpath", "xml", "approveproposal"] {
-                assert!(
-                    !schema.contains(forbidden),
-                    "{tool_name} exposed {forbidden}"
-                );
-            }
+            assert_eq!(
+                tool.input_schema.get("type").and_then(|v| v.as_str()),
+                Some("object")
+            );
         }
         let selected = scope.selected_root.clone().unwrap();
         let context = server
@@ -1869,13 +2570,21 @@ mod tests {
             .await
             .unwrap()
             .0;
-        assert!(result.selected_root.is_none());
-        assert!(
-            result
-                .diagnostic
-                .unwrap()
-                .contains("No new or modify nodes")
-        );
+        let open = result.selected_root.unwrap();
+        assert!(result.authorized.iter().any(|entity| entity.id == open.id));
+        assert!(result.permission_required.is_empty());
+        let context = server
+            .get_implementation_context(Parameters(ImplementationContextRequest {
+                protocol_version: DELIVERY_PROTOCOL_VERSION.into(),
+                project_id: "mcp-fixture".into(),
+                graph_revision: server.summary().await.revision,
+                entity_refs: vec![open.id.clone()],
+            }))
+            .await
+            .unwrap()
+            .0;
+        assert_eq!(context.grant.entity_refs, vec![open.id]);
+        assert!(context.permission_required_refs.is_empty());
     }
 
     #[tokio::test]
@@ -1931,7 +2640,9 @@ mod tests {
                 summary: "Refine ordering".into(),
                 assumptions: vec![],
                 warnings: vec![],
-                operations: vec![],
+                operations: vec![serde_json::json!({
+                    "type": "replace_diagram_markdown", "diagramPath": "main.cmmn", "markdown": "# Ordering"
+                })],
                 state: ProposalState::AwaitingReview,
                 state_revision: 1,
                 receipt: None,

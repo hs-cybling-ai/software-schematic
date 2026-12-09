@@ -1,0 +1,13 @@
+{
+  "ref": "v0.2.0",
+  "version": "0.2.0",
+  "prerelease": false,
+  "artifacts": [
+    {
+      "target": "aarch64-apple-darwin",
+      "file": "software-schematic-v0.2.0-aarch64-apple-darwin.tar.gz",
+      "sha256": "ef94350e6056bed38578360856d53b6bbdd469221431f087d6a3cd44e0e38785",
+      "size": 96568573
+    }
+  ]
+}

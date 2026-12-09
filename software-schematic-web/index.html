@@ -17,11 +17,6 @@
           <button id="return-to-anchor" class="secondary-button compact hidden" title="Return to the originating CMMN business need">Return to business need</button>
           <button id="assistant-review-pending" class="secondary-button compact hidden">Review suggested changes</button>
           <button id="assistant-revert" class="secondary-button compact hidden" title="Revert the most recent assistant change">Revert assistant change</button>
-          <div id="build-version-controls" class="build-version-controls hidden" role="group" aria-label="Build plan version change">
-            <button type="button" data-build-bump="major" title="Breaking scope or contract change">Major</button>
-            <button type="button" data-build-bump="minor" title="Backward-compatible scoped capability">Minor</button>
-            <button type="button" data-build-bump="fix" title="Scoped correction">Fix</button>
-          </div>
           <button id="play-build" class="play-button" title="Build code from the current model"><span aria-hidden="true">▶</span><span>Play</span></button>
           <div id="build-status" class="build-status designing" role="status">Designing</div>
           <button id="fit-view" class="icon-button" title="Enter full screen" aria-label="Enter full screen" aria-pressed="false"><i data-lucide="maximize-2"></i></button>
@@ -38,7 +33,12 @@
           <nav id="breadcrumbs" class="breadcrumbs" aria-label="Composition breadcrumb"></nav>
           <div id="canvases" class="canvases"></div>
         </section>
-        <aside class="inspector" aria-label="Metadata and documentation">
+        <aside class="inspector" aria-label="Diagram information and live build progress">
+          <div class="inspector-tabs" role="tablist" aria-label="Inspector view">
+            <button id="metadata-tab" type="button" role="tab" aria-selected="true" aria-controls="metadata-view">Metadata</button>
+            <button id="build-tab" type="button" role="tab" aria-selected="false" aria-controls="build-view" tabindex="-1">Build <span id="build-tab-status" class="inspector-tab-status"></span></button>
+          </div>
+          <div id="metadata-view" role="tabpanel" aria-labelledby="metadata-tab">
           <section class="metadata-card">
             <div class="eyebrow">Selection</div>
             <div class="field-grid">
@@ -46,7 +46,7 @@
               <label class="field"><span>Type</span><input id="element-type" readonly /></label>
               <label class="field field-wide"><span>Label</span><input id="element-label" autocomplete="off" /></label>
               <label id="element-name-field" class="field field-wide"><span>Name</span><input id="element-name" autocomplete="off" /></label>
-              <label id="node-status-field" class="field field-wide hidden"><span>Implementation Status</span><select id="node-status"><option value="open">Open</option><option value="new">New</option><option value="locked">Locked</option><option value="modify">Modify</option></select><small id="node-status-meaning"></small></label>
+              <label id="node-status-field" class="field field-wide hidden"><span>Implementation status</span><select id="node-status"><option value="closed">Closed</option><option value="open">Open</option><option value="in-progress" disabled>In progress</option></select><small id="node-status-meaning"></small></label>
             </div>
             <button id="open-composition" class="secondary-button hidden"><i data-lucide="external-link"></i><span>Open composition</span></button>
           </section>
@@ -62,6 +62,10 @@
               <div id="implementation-contract-body" class="markdown-body"></div>
             </section>
           </section>
+          </div>
+          <div id="build-view" role="tabpanel" aria-labelledby="build-tab" hidden>
+            <section id="build-plan-panel" class="build-plan-panel" aria-label="Live build progress"></section>
+          </div>
         </aside>
       </main>
       <div id="toast" class="toast hidden" role="alert"></div>

@@ -1,43 +1,25 @@
 # Model-driven AI development
 
-Software Schematic is a lightweight local design loop for one developer and an AI coding assistant:
+The loop is: goal → small chat-approved design changes or goal tasks → concurrent native background agents → working code.
 
-```text
-interview → diagram → plan (or ▶ Play) → versioned work items → code
-```
+The project daemon owns the saved graph and one durable task queue per controller chat. Design/controller thinking is High; implementation subagents use Low thinking. Native Codex and Dot capabilities provide execution and state sharing, including ordinary remote/phone chat use.
 
-Run `./ssw`. This starts one small project-local process and opens the diagram UI. Codex or Claude connects through the project-installed `./ssw mcp` entry and sees the same current diagram workflow.
+Use `design` to propose a named-node outline of specific scope changes. Approve in chat to update saved diagrams and minimal Markdown. Use `task` for work outside the design that serves the goal, such as deploying rustFS. Represent systems as BPMN pools.
 
-## Design deeply, visualize early
+`build` and Play both request execution on the current queue. The connected host launches native background workers and returns control to the design conversation. Play shows Stop while workers run. Stop prevents new claims and requests cooperative termination; it cannot claim an already-running native command has stopped.
 
-Invoke the project `design` skill. The AI interviews you about goals, actors, boundaries, important data, states, integrations, trust, happy paths, alternatives, failures, recovery, and operational constraints.
+Nodes are green/open for evaluation, orange/in-progress while their tasks execute, and white/closed when satisfied or excluded. Saved design edits reopen affected nodes automatically. Task identity is node plus scope of change; valid tasks survive edits, invalid scopes are removed, and missing scopes are added. Goal tasks instead use goal/session plus scope of change. No per-task execution switches or whole-design validation gates are involved.
 
-The interview should not become a long prose specification. As soon as one slice is clear, the AI sends a small proposal to the open diagram. Approve it, reject it, or reshape the diagram yourself. The next interview turn uses the current saved diagram, so you never copy prompts or element IDs between the chat and UI.
+The runtime persists tasks, attempts, questions, and concise evidence in `.ss/workflows/sessions.grafeo`. Historical plan revisions remain read-only in `builds.grafeo`; they never select current work. Lifecycle migration backs up original diagram files in `.ss/workflows/status-migration/` and maps legacy new/modify to open and legacy context-only open/locked to closed.
 
-Repeat until the model feels right.
+Rollback: stop native workers, stop the daemon, and restore the matching pre-upgrade runtime, managed guidance backups, original diagram status backups, and workflow snapshot together. Do not run old and live writers against the same project.
 
-## Create a scoped plan
+For an existing project runtime repair, back up `.ss/workflows`, keep execution paused, and run the newly built binary with `ss update --project /path/to/project` before restarting. Do not use `--clear-build-plans` for a repair: existing task identities, completed evidence, questions, and historical plans must be preserved. Resume the same controller session through `execute(true)` after verifying the replacement runner.
 
-The green **Play** button saves every pending open diagram/document edit, waits for graph publication, and creates an immutable build plan for the active diagram or selected element. The `plan` skill performs the same operation from a natural-language node or label.
+The Build tab follows the selected node: green shows queued work, orange shows actual executing tasks, and white shows no current tasks. All tasks returns to the session overview. Installed native CLI workers receive one focused task; the runtime handles claims and results so coding does not require queue-tool approvals.
 
-Plans are stored under `.ss/workflows/builds/<plan-id>/` with an immutable manifest plus compare-and-swap progress and evidence. The UI shows the concise scope label, semantic version, and state. New scopes start at `1.0.0`; changed scopes require Major, Minor, or Fix; unchanged incomplete or failed plans resume.
+Native workers write progress to `.ss/run/build-workers/<worker>.stdout.jsonl`, with stderr and the structured result alongside it. SSW tails complete event records without a stdout pipe or reader thread; a paused, dropped, or slow progress reader cannot break the worker's stdout. Partial records are retained until complete. Unexpected runner exits or unreadable results halt new dispatch until an explicit execution request; resuming retries infrastructure failures without clearing their history or unblocking unanswered design questions.
 
-The `build` skill then:
+Local UI, runtime HTTP, and MCP connections require no authentication. Both listeners bind to loopback. The browser can open the bare local URL and discovers project/generation from runtime health; optional identity checks prevent stale project routing. MCP begins its protocol handshake immediately without a token exchange. Cold graph/workflow loading has a bounded 180-second discovery window, and synchronous loading/reconciliation runs off the I/O workers.
 
-1. lists open plans or retrieves an exact plan ID or `scope@version`;
-2. claims one dependency-ready item;
-3. loads focused authority plus connected/downward context and explicit exclusions;
-4. implements and checks that item while recording physical-effect evidence;
-5. repeats sequentially before final integration verification.
-
-If an unrelated authoritative diagram/document change is published during a build, the plan becomes stale. A plan-declared generated edge/event contract is expected self-output and does not stale its own plan.
-
-## Small operational surface
-
-- `./ssw` opens or reuses the project runtime.
-- `./ssw mcp` is the AI client's stdio adapter.
-- `./ssw doctor` reports whether the project integration is ready.
-- `./ssw doctor --repair` restores managed wrapper, MCP, guidance, and skill files.
-- `./ssw stop` stops the local runtime.
-
-The runtime keeps bounded interview/proposal state and versioned build plans. It does not store provider credentials or full chat transcripts. Diagrams and owned Markdown remain the logical contract; claim-bound `docs/<element-id>-contract.md` files record the implemented edge/event contract separately when working code justifiably differs.
+Run `./ssw` once to start the detached project-wide service. Later invocations reuse it. Project threads connect directly to its stable native Streamable HTTP MCP URL, without a stdio bridge or login service. Browser/terminal closure and idle periods do not stop it; `./ssw stop` does. The generated project registration requires a live MCP connection and automatically approves Schematic tools.

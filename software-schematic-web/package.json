@@ -6,11 +6,13 @@
   "type": "module",
   "scripts": {
     "generate:assistant-capabilities": "node scripts/generate-assistant-capabilities.mjs",
-    "prebuild": "npm run generate:assistant-capabilities",
+    "prebuild": "npm run generate:assistant-capabilities && npm run build:layout",
     "build": "vite build",
-    "test": "vitest run"
+    "test": "vitest run",
+    "build:layout": "node scripts/build-bpmn-layout.mjs"
   },
   "dependencies": {
+    "bpmn-auto-layout": "2.0.0-alpha.2",
     "bpmn-js": "18.22.1",
     "cmmn-js": "0.19.2",
     "dompurify": "3.4.14",

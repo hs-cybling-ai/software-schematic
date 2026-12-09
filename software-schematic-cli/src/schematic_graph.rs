@@ -33,6 +33,9 @@ pub enum ImplementationStatus {
     Modify,
     Locked,
     Open,
+    Closed,
+    #[serde(rename = "in-progress")]
+    InProgress,
 }
 
 impl ImplementationStatus {
@@ -41,7 +44,9 @@ impl ImplementationStatus {
             Some("new") => Self::New,
             Some("modify") => Self::Modify,
             Some("locked") => Self::Locked,
-            _ => Self::Open,
+            Some("open") => Self::Open,
+            Some("in-progress") => Self::InProgress,
+            _ => Self::Closed,
         }
     }
     pub fn as_str(self) -> &'static str {
@@ -50,10 +55,15 @@ impl ImplementationStatus {
             Self::Modify => "modify",
             Self::Locked => "locked",
             Self::Open => "open",
+            Self::Closed => "closed",
+            Self::InProgress => "in-progress",
         }
     }
+    pub fn modification_policy(self) -> crate::delivery_protocol::ModificationPolicy {
+        crate::delivery_protocol::ModificationPolicy::for_status(Some(self.as_str()))
+    }
     pub fn eligible(self) -> bool {
-        matches!(self, Self::New | Self::Modify)
+        self.modification_policy() != crate::delivery_protocol::ModificationPolicy::Block
     }
 }
 
@@ -254,6 +264,7 @@ pub struct ScopeCandidate {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ScopeResult {
+    pub permission_required: Vec<GraphEntity>,
     pub selected_root: Option<GraphEntity>,
     pub candidates: Vec<ScopeCandidate>,
     pub authorized: Vec<GraphEntity>,
@@ -1875,9 +1886,42 @@ impl GraphSnapshot {
     }
 
     pub fn plan_scope(&self, root_id: &str) -> Result<PlanScopeEnvelope> {
-        let root = self.entities.get(root_id).cloned().ok_or_else(|| {
+        self.plan_scope_with_completion(root_id, &BTreeMap::new())
+    }
+
+    pub(crate) fn plan_scope_with_completion(
+        &self,
+        root_id: &str,
+        transitions: &BTreeMap<String, crate::delivery_protocol::BuildNodeStatusTransition>,
+    ) -> Result<PlanScopeEnvelope> {
+        let mut normalized = BTreeMap::new();
+        for (id, transition) in transitions {
+            let expected = match (transition.from.as_str(), transition.to.as_str()) {
+                ("new", "modify") => {
+                    Some((ImplementationStatus::New, ImplementationStatus::Modify))
+                }
+                ("modify", "locked") => {
+                    Some((ImplementationStatus::Modify, ImplementationStatus::Locked))
+                }
+                _ => None,
+            };
+            if let Some((from, to)) = expected
+                && let Some(entity) = self.entities.get(id)
+                && entity.implementation_status == Some(to)
+            {
+                let mut original = entity.clone();
+                original.implementation_status = Some(from);
+                original.development_scope_eligible = true;
+                normalized.insert(id.clone(), original);
+            }
+        }
+        let entity_for = |id: &str| normalized.get(id).or_else(|| self.entities.get(id));
+        let root = entity_for(root_id).cloned().ok_or_else(|| {
             Error::Message("plan scope root is not in the published graph".into())
         })?;
+        if root.implementation_status == Some(ImplementationStatus::Locked) {
+            return Err(Error::Message("locked scope cannot be modified".into()));
+        }
         let normalized_type = root.element_type.to_ascii_lowercase();
         let service_boundary = root.kind == EntityKind::Diagram
             || normalized_type.contains("participant")
@@ -1927,7 +1971,7 @@ impl GraphSnapshot {
         let mut context_only = Vec::new();
         let mut excluded = Vec::new();
         for id in &included {
-            let Some(entity) = self.entities.get(id).cloned() else {
+            let Some(entity) = entity_for(id).cloned() else {
                 continue;
             };
             if entity.development_scope_eligible {
@@ -1941,7 +1985,7 @@ impl GraphSnapshot {
         }
         if targets.is_empty() {
             return Err(Error::Message(
-                "selected scope contains no new or modify implementation targets".into(),
+                "selected scope contains no unlocked implementation candidates".into(),
             ));
         }
         if targets.len() >= crate::delivery_protocol::MAX_BUILD_WORK_ITEMS {
@@ -1990,6 +2034,7 @@ impl GraphSnapshot {
             })
             .collect::<Vec<_>>();
         let fingerprint = serde_json::to_vec(&(
+            "automatic-ask-block-v1",
             &root.id,
             targets
                 .iter()
@@ -2048,13 +2093,14 @@ impl GraphSnapshot {
             .collect();
         if eligible.is_empty() {
             return Ok(ScopeResult {
+                permission_required: vec![],
                 selected_root: None,
                 candidates: vec![],
                 authorized: vec![],
                 context_only: vec![],
                 revision: self.summary.revision.clone(),
                 diagnostic: Some(
-                    "No new or modify nodes are available; mark the intended diagram node first."
+                    "No unlocked nodes are available; update the intended diagram scope manually."
                         .into(),
                 ),
             });
@@ -2075,7 +2121,7 @@ impl GraphSnapshot {
             let plan_ranks = self
                 .resolve_plan_intent(language, self.limits.max_results)?
                 .into_iter()
-                .map(|candidate| (candidate.entity.id, candidate.score as f64 / 2000.0))
+                .map(|candidate| (candidate.entity.id, candidate.score as f64 / 1000.0))
                 .collect::<HashMap<_, _>>();
             let semantic: HashMap<String, f64> = self
                 .search(language, None, &[], None, 0, self.limits.max_results)?
@@ -2104,8 +2150,7 @@ impl GraphSnapshot {
                     // Grafeo's hybrid score is an RRF-style ranking signal rather than a
                     // probability, so use it as a bounded boost instead of rescaling exact terms.
                     let score = (lexical + hybrid.clamp(0.0, 1.0) * 0.25)
-                        .max(plan_ranks.get(&e.id).copied().unwrap_or(0.0))
-                        .min(1.0);
+                        .max(plan_ranks.get(&e.id).copied().unwrap_or(0.0));
                     ScopeCandidate {
                         root: e.clone(),
                         score,
@@ -2135,9 +2180,7 @@ impl GraphSnapshot {
             None
         };
         if explicit.is_some() && selected.is_none() {
-            return Err(Error::Message(
-                "explicit root is absent or not new/modify".into(),
-            ));
+            return Err(Error::Message("explicit root is absent or locked".into()));
         }
         let mut authorized = Vec::new();
         let mut context = Vec::new();
@@ -2148,10 +2191,17 @@ impl GraphSnapshot {
             authorized.sort_by(|a, b| a.id.cmp(&b.id));
             authorized.dedup_by(|a, b| a.id == b.id);
         }
+        let (automatic, permission_required) = authorized.into_iter().partition(|entity| {
+            entity.implementation_status.is_some_and(|status| {
+                status.modification_policy()
+                    == crate::delivery_protocol::ModificationPolicy::Automatic
+            })
+        });
         Ok(ScopeResult {
+            permission_required,
             selected_root: selected,
             candidates,
-            authorized,
+            authorized: automatic,
             context_only: context,
             revision: self.summary.revision.clone(),
             diagnostic: None,
@@ -2533,6 +2583,35 @@ fn entity_properties(entity: &GraphEntity) -> Vec<(&'static str, Value)> {
         ),
     ]
 }
+pub(crate) fn proposal_elements(xml: &str, path: &Path) -> Result<Vec<serde_json::Value>> {
+    let diagram = parse_diagram(xml, path)?;
+    let definitions: BTreeSet<_> = diagram
+        .elements
+        .iter()
+        .filter_map(|element| element.definition_ref.as_deref())
+        .collect();
+    Ok(diagram
+        .elements
+        .iter()
+        .filter(|element| !definitions.contains(element.id.as_str()))
+        .map(|element| {
+            let local_type = element.element_type.rsplit(':').next().unwrap_or_default();
+            let mut chars = local_type.chars();
+            let initial = chars
+                .next()
+                .map(|ch| ch.to_ascii_uppercase())
+                .unwrap_or_default();
+            serde_json::json!({
+                "id": element.id,
+                "type": format!("{}:{initial}{}", diagram.kind, chars.as_str()),
+                "name": element.name,
+                "status": element.status.as_str(),
+                "diagramPath": path,
+            })
+        })
+        .collect())
+}
+
 fn parse_diagram(xml: &str, path: &Path) -> Result<ParsedDiagram> {
     let kind = path
         .extension()
@@ -2591,11 +2670,9 @@ fn parse_diagram(xml: &str, path: &Path) -> Result<ParsedDiagram> {
             if element.name.is_none() {
                 element.name = def.name.clone()
             }
-            element.status = if element.status == ImplementationStatus::Open {
-                def.status
-            } else {
-                element.status
-            };
+            // Status belongs to the selected element. The editor serializes Open
+            // by removing its attribute; inheriting a definition's status would
+            // silently turn that published Open item into automatic New/Modify work.
         }
         let normalized_type = element.element_type.to_ascii_lowercase();
         let package = normalized_type.ends_with("casetask");
@@ -3189,6 +3266,59 @@ mod tests {
     }
 
     #[test]
+    fn cmmn_plan_item_status_is_independent_of_its_definition() {
+        for definition_status in ["new", "modify", "locked", "open"] {
+            for (attribute, expected) in [
+                ("", ImplementationStatus::Closed),
+                (
+                    "ssw:implementationStatus=\"open\"",
+                    ImplementationStatus::Open,
+                ),
+                (
+                    "ssw:implementationStatus=\"new\"",
+                    ImplementationStatus::New,
+                ),
+                (
+                    "ssw:implementationStatus=\"modify\"",
+                    ImplementationStatus::Modify,
+                ),
+                (
+                    "ssw:implementationStatus=\"locked\"",
+                    ImplementationStatus::Locked,
+                ),
+            ] {
+                let xml = format!(
+                    r#"<cmmn:definitions xmlns:cmmn="x" xmlns:ssw="y" id="Root" ssw:packageName="acme"><cmmn:case id="Case"><cmmn:casePlanModel id="Model"><cmmn:planItem id="Grouping" definitionRef="Stage" {attribute}/><cmmn:stage id="Stage" name="Service flows" ssw:implementationStatus="{definition_status}"/></cmmn:casePlanModel></cmmn:case></cmmn:definitions>"#
+                );
+                let parsed = parse_diagram(&xml, Path::new("main.cmmn")).unwrap();
+                let item = parsed
+                    .elements
+                    .iter()
+                    .find(|item| item.id == "Grouping")
+                    .unwrap();
+                assert_eq!(
+                    item.status, expected,
+                    "definition={definition_status}, item={attribute}"
+                );
+                assert_eq!(item.label, "Service flows");
+                assert_eq!(
+                    item.status.modification_policy(),
+                    expected.modification_policy()
+                );
+                let definition = parsed
+                    .elements
+                    .iter()
+                    .find(|item| item.id == "Stage")
+                    .unwrap();
+                assert_eq!(
+                    definition.status,
+                    ImplementationStatus::parse(Some(definition_status))
+                );
+            }
+        }
+    }
+
+    #[test]
     fn compiles_reachable_compositions_documents_edges_and_scope() {
         let directory = tempdir().unwrap();
         fs::create_dir_all(directory.path().join(".ss")).unwrap();
@@ -3287,10 +3417,11 @@ mod tests {
             vec![task.entity.id.as_str()]
         );
         assert!(
-            plan_scope
-                .context_only
+            !plan_scope
+                .targets
                 .iter()
-                .any(|entity| entity.source_id.as_deref() == Some("Flow_1"))
+                .any(|entity| entity.source_id.as_deref() == Some("Flow_1")),
+            "unassigned edges are closed context, not automatic implementation work"
         );
         let flow = graph
             .get_entity(None, Some("acme.Build"), Some("Flow_1"), None)

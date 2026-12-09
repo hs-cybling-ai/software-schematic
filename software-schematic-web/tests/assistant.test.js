@@ -75,10 +75,10 @@ describe('assistant contracts', () => {
     expect(() => validateProposal({ ...plan, operations: [{ type: 'create_process', qualifiedName: 'sales.Order' }, { type: 'open_process', qualifiedName: 'sales.ORder' }] }, base)).toThrow(/collision/);
     expect(() => validateProposal({ ...plan, operations: [{ type: 'add_flow_node', nodeId: 'Task_1', bpmnType: 'bpmn:Task' }] }, base)).toThrow(/Duplicate/);
     expect(() => validateProposal({ ...plan, operations: [{ type: 'update_node_name', diagramPath: 'main.bpmn', nodeId: 'Task_1', name: 'work' }] }, base)).toThrow(/Qualified/);
-    expect(validateProposal({ ...plan, operations: [{ type: 'set_node_status', diagramPath: 'main.bpmn', nodeId: 'Task_1', status: 'new' }] }, base).operations[0].status).toBe('new');
+    expect(validateProposal({ ...plan, operations: [{ type: 'set_node_status', diagramPath: 'main.bpmn', nodeId: 'Task_1', status: 'open' }] }, base).operations[0].status).toBe('open');
     expect(() => validateProposal({ ...plan, operations: [{ type: 'set_node_status', diagramPath: 'main.bpmn', nodeId: 'Task_1', status: 'pending' }] }, base)).toThrow(/Unsupported node status/);
     const locked = structuredClone(base); locked.graph.nodes[0].status = 'locked';
-    expect(() => validateProposal({ ...plan, operations: [{ type: 'update_node_label', nodeId: 'Task_1', label: 'No' }] }, locked)).toThrow(/Locked/);
+    expect(() => validateProposal({ ...plan, operations: [{ type: 'update_node_label', nodeId: 'Task_1', label: 'No' }] }, locked)).not.toThrow();
     expect(() => validateProposal(plan, base, { currentRevision: 'later' })).toThrow(/stale/);
   });
 
@@ -299,7 +299,7 @@ describe('assistant contracts', () => {
     expect(validateProposal(plan, base)).toBe(plan);
     expect(proposalGroups(plan).get('main.bpmn')).toHaveLength(4);
     const locked = structuredClone(base); locked.graph.flows[0].status = 'locked';
-    expect(() => validateProposal({ ...plan, operations: [plan.operations[2]] }, locked)).toThrow(/Locked/);
+    expect(() => validateProposal({ ...plan, operations: [plan.operations[2]] }, locked)).not.toThrow();
   });
 
   it('requires activity and event details in owned Markdown instead of labels', () => {
@@ -334,6 +334,6 @@ describe('assistant contracts', () => {
     expect(() => validateProposal({ ...plan, operations: [{ type: 'add_plan_item', nodeId: 'PlanItem_2', cmmnType: 'cmmn:Stage' }] }, snapshot())).toThrow(/not supported for BPMN|only be added to a CMMN/);
     const lockedEdge = structuredClone(base);
     lockedEdge.graph.flows.push({ id: 'Association_Locked', type: 'cmmn:Association', name: 'cybling#lockedTrace', status: 'locked', source: 'PlanItem_Need', target: 'PlanItem_Need' });
-    expect(() => validateProposal({ ...plan, operations: [{ type: 'update_node_name', nodeId: 'Association_Locked', name: 'cybling#changedTrace' }] }, lockedEdge)).toThrow(/Locked/);
+    expect(() => validateProposal({ ...plan, operations: [{ type: 'update_node_name', nodeId: 'Association_Locked', name: 'cybling#changedTrace' }] }, lockedEdge)).not.toThrow();
   });
 });

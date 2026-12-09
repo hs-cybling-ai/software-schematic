@@ -495,7 +495,7 @@ fn proposal_prompt(request: &AssistantRequest) -> Result<String> {
     let turns = serde_json::to_string(&request.turns)
         .map_err(|_| Error::Message("assistant transcript could not be encoded".into()))?;
     Ok(format!(
-        "Return only a Software Schematic operation plan matching the supplied JSON schema. Do not inspect files, run tools, or mutate anything. Preserve requestId={} and sourceRevision={}. The current persisted snapshot is authoritative if earlier conversation differs. Preserve every existing ID, Type, Label, Name, Implementation Status, and Documentation unless an explicit operation changes it. For element scope, change only the primary element in the parent diagram; unrelated multi-element changes require diagram scope. A directly owned subprocess composition may be created or populated. Never emit a composition folder path: use a complete Name. BPMN Process Names use package.Process and BPMN members use package.Process#member. CMMN business-need members use package#member, while a CMMN ProcessTask link uses package.Process. A process rename must use rename_process. For diagramPath, use the path already present in context. Interpret system task as bpmn:ServiceTask. Use add_bpmn_element and connect_bpmn for standard BPMN entities not covered by a legacy convenience operation. Every created activity or event requires replace_node_markdown in the same plan; every created MessageFlow requires replace_edge_markdown. When updating an existing owned composition, include open_process with its complete Name before its operations and reuse its existing IDs. For a newly created full process, include valid trigger and outcome events where appropriate; partial refinements do not require artificial start/end events. Only generate valid components advertised by the manifest. Supply required event definitions, host/parent relationships, properties and documentation; pre-check every endpoint and do not invent BPMN types. Use visible assumptions for missing details instead of asking more questions. Emit each intended operation only once. Capability manifest: {}. Explicit request: {}\nCurrent-invocation turns: {}\nCurrent persisted context: {}",
+        "Return only a Software Schematic operation plan matching the supplied JSON schema. Do not inspect files, run tools, or mutate anything. Preserve requestId={} and sourceRevision={}. The current persisted snapshot is authoritative if earlier conversation differs. Preserve every existing ID, Type, Label, Name, Implementation Status, and Documentation unless an explicit operation changes it. Modify continuing functionality and relationships in place using their existing IDs and preserve attached documentation. Use remove_element only for intentionally retired functionality or relationships, never to recreate a modified element under a new ID. Account for connected elements that removal would also delete. If an in-place edit is unsupported, report the limitation rather than silently replacing the element. For element scope, change only the primary element in the parent diagram; unrelated multi-element changes require diagram scope. A directly owned subprocess composition may be created or populated. Never emit a composition folder path: use a complete Name. BPMN Process Names use package.Process and BPMN members use package.Process#member. CMMN business-need members use package#member, while a CMMN ProcessTask link uses package.Process. A process rename must use rename_process. For diagramPath, use the path already present in context. Interpret system task as bpmn:ServiceTask. Use add_bpmn_element and connect_bpmn for standard BPMN entities not covered by a legacy convenience operation. Every created activity or event requires replace_node_markdown in the same plan; every created MessageFlow requires replace_edge_markdown. When updating an existing owned composition, include open_process with its complete Name before its operations and reuse its existing IDs. For a newly created full process, include valid trigger and outcome events where appropriate; partial refinements do not require artificial start/end events. Only generate valid components advertised by the manifest. Supply required event definitions, host/parent relationships, properties and documentation; pre-check every endpoint and do not invent BPMN types. Use visible assumptions for missing details instead of asking more questions. Emit each intended operation only once. Capability manifest: {}. Explicit request: {}\nCurrent-invocation turns: {}\nCurrent persisted context: {}",
         request.request_id,
         request.snapshot["sourceRevision"]
             .as_str()
@@ -1296,6 +1296,112 @@ pub fn validate_request(request: &AssistantRequest) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn validate_submitted_operations(
+    plan: &AssistantPlan,
+    request: &AssistantRequest,
+) -> Result<()> {
+    if plan.operations.is_empty() {
+        return Err(Error::Message(
+            "proposal must contain at least one edit operation".into(),
+        ));
+    }
+    if plan.operations.len() > MAX_OPERATIONS {
+        return Err(Error::Message(
+            "assistant proposal exceeds the operation limit".into(),
+        ));
+    }
+    let elements = request.snapshot["graph"]["nodes"]
+        .as_array()
+        .into_iter()
+        .flatten();
+    let mut diagram_paths_by_id = HashMap::<&str, HashSet<&str>>::new();
+    for element in elements {
+        if let (Some(id), Some(path)) = (element["id"].as_str(), element["diagramPath"].as_str()) {
+            diagram_paths_by_id.entry(id).or_default().insert(path);
+        }
+    }
+    let registry = operation_registry();
+    for (index, operation) in plan.operations.iter().enumerate() {
+        let kind = operation["type"].as_str().unwrap_or_default();
+        let invalid = |detail: &str| {
+            Error::Message(format!(
+                "proposal operation {} ({kind}): {detail}",
+                index + 1
+            ))
+        };
+        let schema = &registry["operations"][kind]["schema"];
+        let fields = schema["properties"]
+            .as_object()
+            .ok_or_else(|| invalid("unsupported operation type"))?;
+        let object = operation
+            .as_object()
+            .ok_or_else(|| invalid("expected an object"))?;
+        for (field, value) in object {
+            let spec = fields
+                .get(field)
+                .ok_or_else(|| invalid(&format!("unsupported field {field}")))?;
+            if !operation_field_matches(value, spec) {
+                return Err(invalid(&format!("invalid value for {field}")));
+            }
+        }
+        if let Some(required) = schema["required"].as_array() {
+            for field in required.iter().filter_map(Value::as_str) {
+                if !object.contains_key(field) {
+                    return Err(invalid(&format!("missing required field {field}")));
+                }
+            }
+        }
+        let path = operation["diagramPath"]
+            .as_str()
+            .or_else(|| request.snapshot["diagramPath"].as_str())
+            .unwrap_or_default();
+        for field in [
+            "nodeId",
+            "elementId",
+            "edgeId",
+            "flowId",
+            "sourceId",
+            "targetId",
+            "parentId",
+            "attachToId",
+        ] {
+            if let Some(id) = operation[field].as_str()
+                && let Some(paths) = diagram_paths_by_id.get(id)
+                && !paths.contains(path)
+            {
+                return Err(invalid(&format!("{field} {id} does not belong to {path}")));
+            }
+        }
+    }
+    validate_plan(plan, request)
+}
+
+fn operation_field_matches(value: &Value, spec: &Value) -> bool {
+    if let Some(variants) = spec["anyOf"].as_array() {
+        return variants
+            .iter()
+            .any(|variant| operation_field_matches(value, variant));
+    }
+    if let Some(allowed) = spec["enum"].as_array()
+        && !allowed.contains(value)
+    {
+        return false;
+    }
+    match spec["type"].as_str() {
+        Some("string") => value.is_string(),
+        Some("number") => value.is_number(),
+        Some("boolean") => value.is_boolean(),
+        Some("null") => value.is_null(),
+        Some("object") => value.is_object(),
+        Some("array") => value.as_array().is_some_and(|items| {
+            items
+                .iter()
+                .all(|item| operation_field_matches(item, &spec["items"]))
+        }),
+        _ => true,
+    }
+}
+
 pub fn validate_plan(plan: &AssistantPlan, request: &AssistantRequest) -> Result<()> {
     if plan.version != SCHEMA_VERSION
         || plan.request_id != request.request_id
@@ -1514,10 +1620,7 @@ pub fn validate_plan(plan: &AssistantPlan, request: &AssistantRequest) -> Result
             }
         }
         if kind == "set_node_status"
-            && !matches!(
-                operation["status"].as_str(),
-                Some("open" | "new" | "modify" | "locked")
-            )
+            && !matches!(operation["status"].as_str(), Some("open" | "closed"))
         {
             return Err(Error::Message("unsupported node status".into()));
         }
@@ -1556,6 +1659,16 @@ pub fn validate_plan(plan: &AssistantPlan, request: &AssistantRequest) -> Result
                 }
                 created_documented_nodes.insert(id);
             } else if !ids.contains(id) {
+                let matches = ids
+                    .iter()
+                    .copied()
+                    .filter(|candidate| candidate.eq_ignore_ascii_case(id))
+                    .collect::<Vec<_>>();
+                if let [exact] = matches.as_slice() {
+                    return Err(Error::Message(format!(
+                        "unknown node: {id}. Use the exact case-sensitive diagram ID: {exact}"
+                    )));
+                }
                 return Err(Error::Message(format!("unknown node: {id}")));
             }
         }
@@ -2321,7 +2434,7 @@ pub fn operation_plan_schema() -> Value {
         "properties":{
             "name":{"anyOf":[{"type":"string"},{"type":"null"}]},
             "architecturalName":{"anyOf":[{"type":"string"},{"type":"null"}]},
-            "implementationStatus":{"anyOf":[{"type":"string","enum":["open","new","modify","locked"]},{"type":"null"}]},
+            "implementationStatus":{"anyOf":[{"type":"string","enum":["open","closed"]},{"type":"null"}]},
             "cancelActivity":{"anyOf":[{"type":"boolean"},{"type":"null"}]},
             "triggeredByEvent":{"anyOf":[{"type":"boolean"},{"type":"null"}]},
             "isForCompensation":{"anyOf":[{"type":"boolean"},{"type":"null"}]}
@@ -2339,7 +2452,7 @@ pub fn operation_plan_schema() -> Value {
                 operation(&["type", "diagramPath", "nodeId", "bpmnType"], json!({"type":{"type":"string","const":"replace_node_type"},"diagramPath":diagram_path,"nodeId":node_id,"bpmnType":bpmn_shapes.clone()})),
                 operation(&["type", "diagramPath", "nodeId", "label"], json!({"type":{"type":"string","const":"update_node_label"},"diagramPath":diagram_path,"nodeId":node_id,"label":{"type":"string"}})),
                 operation(&["type", "diagramPath", "nodeId", "name"], json!({"type":{"type":"string","const":"update_node_name"},"diagramPath":diagram_path,"nodeId":node_id,"name":{"type":"string"}})),
-                operation(&["type", "diagramPath", "nodeId", "status"], json!({"type":{"type":"string","const":"set_node_status"},"diagramPath":diagram_path,"nodeId":node_id,"status":{"type":"string","enum":["open","new","modify","locked"]}})),
+                operation(&["type", "diagramPath", "nodeId", "status"], json!({"type":{"type":"string","const":"set_node_status"},"diagramPath":diagram_path,"nodeId":node_id,"status":{"type":"string","enum":["open","closed"]}})),
                 operation(&["type", "diagramPath", "nodeId", "qualifiedName"], json!({"type":{"type":"string","const":"set_process_reference"},"diagramPath":diagram_path,"nodeId":node_id,"qualifiedName":qualified_name})),
                 operation(&["type", "qualifiedName"], json!({"type":{"type":"string","const":"create_process"},"qualifiedName":qualified_name})),
                 operation(&["type", "qualifiedName"], json!({"type":{"type":"string","const":"open_process"},"qualifiedName":qualified_name})),
@@ -2604,7 +2717,7 @@ mod tests {
             assumptions: vec![],
             warnings: vec![],
             operations: vec![
-                json!({"type":"set_node_status","diagramPath":"main.bpmn","nodeId":"Task_1","status":"new"}),
+                json!({"type":"set_node_status","diagramPath":"main.bpmn","nodeId":"Task_1","status":"open"}),
             ],
         };
         validate_plan(&plan, &request()).unwrap();

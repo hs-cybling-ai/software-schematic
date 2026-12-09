@@ -90,7 +90,7 @@ export function executeModelerOperation(operation, tab, { renderStatus = () => {
   else if (operation.type === 'set_node_status') {
     const element = registry.get(operation.nodeId);
     tab.adapter.updateStatus(element, operation.status);
-    if (operation.status === 'open') tab.nodeStatuses.delete(operation.nodeId);
+    if (operation.status === 'closed') tab.nodeStatuses.delete(operation.nodeId);
     else tab.nodeStatuses.set(operation.nodeId, operation.status);
     renderStatus(tab, element);
   }
@@ -444,7 +444,6 @@ export function validateProposal(proposal, snapshot, { currentRevision = snapsho
     if (operation.nodeId) {
       if (!ID.test(operation.nodeId)) throw new Error(`Invalid node ID: ${operation.nodeId}`);
       const target = nodes.get(operation.nodeId);
-      if (target?.status === 'locked') throw new Error(`Locked node cannot be changed: ${operation.nodeId}`);
       if (!target && !['add_flow_node', 'add_plan_item'].includes(operation.type)) throw new Error(`Unknown node: ${operation.nodeId}`);
     }
     if (operation.type === 'add_flow_node') {
@@ -482,7 +481,7 @@ export function validateProposal(proposal, snapshot, { currentRevision = snapsho
         if (reusable === Boolean(memberNameFromElementName(name))) throw new Error(reusable ? 'Reusable process Names cannot contain #' : 'Node Names require #');
       }
     }
-    if (operation.type === 'set_node_status' && !['open', 'new', 'modify', 'locked'].includes(operation.status)) throw new Error(`Unsupported node status: ${operation.status}`);
+    if (operation.type === 'set_node_status' && !['open', 'closed'].includes(operation.status)) throw new Error(`Unsupported node status: ${operation.status}`);
     if (operation.type === 'rename_process' && operation.oldQualifiedName !== snapshot.processName) throw new Error('Process rename does not match the active scoped identity');
     if (operation.type === 'replace_node_type' && !BPMN_SHAPES.has(operation.bpmnType)) throw new Error(`Unsupported non-standard BPMN replacement: ${operation.bpmnType}`);
     if (operation.type === 'add_bpmn_element') {
@@ -507,7 +506,6 @@ export function validateProposal(proposal, snapshot, { currentRevision = snapsho
     }
     if (operation.type === 'update_bpmn_properties') {
       if (!ids.has(operation.elementId)) throw new Error(`Unknown element: ${operation.elementId}`);
-      if (nodes.get(operation.elementId)?.status === 'locked') throw new Error(`Locked element cannot be changed: ${operation.elementId}`);
     }
     if (operation.type === 'connect_sequence_flow') {
       if (!ID.test(operation.flowId) || ids.has(operation.flowId)) throw new Error(`Duplicate or invalid flow ID: ${operation.flowId}`);
@@ -537,19 +535,16 @@ export function validateProposal(proposal, snapshot, { currentRevision = snapsho
     if (operation.type === 'remove_element') {
       const target = nodes.get(operation.elementId);
       if (!target) throw new Error(`Unknown element: ${operation.elementId}`);
-      if (target.status === 'locked') throw new Error(`Locked element cannot be removed: ${operation.elementId}`);
       ids.delete(operation.elementId); nodes.delete(operation.elementId);
     }
     if (operation.type === 'disconnect_flow') {
       const target = nodes.get(operation.flowId);
       if (!target || !(BPMN_CONNECTIONS.has(target.type) || target.type === 'cmmn:Association')) throw new Error(`Unknown connection: ${operation.flowId}`);
-      if (target.status === 'locked') throw new Error(`Locked connection cannot be removed: ${operation.flowId}`);
       ids.delete(operation.flowId); nodes.delete(operation.flowId);
     }
     if (operation.type === 'replace_edge_markdown') {
       const target = nodes.get(operation.edgeId);
       if (!target || !target.source || !target.target) throw new Error(`Unknown edge: ${operation.edgeId}`);
-      if (target.status === 'locked') throw new Error(`Locked edge cannot be documented: ${operation.edgeId}`);
       if (!operation.markdown.trim()) throw new Error(`Edge Markdown cannot be empty: ${operation.edgeId}`);
       documentedEdges.add(operation.edgeId);
     }

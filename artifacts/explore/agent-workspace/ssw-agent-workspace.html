@@ -1,0 +1,261 @@
+<div id="ssw-agent-concept" aria-label="SSW project workspace concept">
+  <header class="ssw-top">
+    <div class="ssw-brand"><span class="ssw-mark">S</span><strong>Software Schematic</strong><span class="ssw-divider">/</span><span>Cybling platform</span></div>
+    <span class="ssw-concept">Concept · sample activity</span>
+  </header>
+  <section class="ssw-goal" aria-label="Current project outcome">
+    <div class="ssw-eyebrow">CURRENT OUTCOME <span class="ssw-tag">You are project lead</span></div>
+    <h2>Upload data owned by a newly created Cybling.</h2>
+    <p>Connect birth to storage through the SDK. Preserve the existing birth and upload behavior.</p>
+    <div class="ssw-goal-footer"><span class="ssw-state waiting"><span></span>Verification is waiting on endpoint access</span><span>2 workers active · 1 waiting · 1 completed</span></div>
+  </section>
+  <div class="ssw-layout">
+    <aside class="ssw-sidebar" aria-label="Project conversations and assignments">
+      <div class="ssw-label">CONVERSATIONS</div>
+      <nav class="ssw-channel-list" aria-label="Project conversations">
+        <button type="button" data-channel="project" class="ssw-channel selected" aria-pressed="true"><span>#</span> Project room</button>
+        <button type="button" data-channel="birth" class="ssw-channel" aria-pressed="false"><span>#</span> Birth</button>
+        <button type="button" data-channel="storage" class="ssw-channel" aria-pressed="false"><span>#</span> Storage</button>
+        <button type="button" data-channel="operations" class="ssw-channel" aria-pressed="false"><span>#</span> Operations <span class="ssw-count">1</span></button>
+      </nav>
+      <div class="ssw-label ssw-section-label">WORKERS <span>3 open</span></div>
+      <div class="ssw-worker-list">
+        <button type="button" class="ssw-worker" data-worker="review" aria-pressed="false">
+          <span class="ssw-worker-title">Owner handoff review</span>
+          <span class="ssw-worker-role">Architect · Storage</span>
+          <span class="ssw-state running"><span></span>Working · 4 min</span>
+          <span class="ssw-worker-action">Checking the SDK boundary</span>
+        </button>
+        <button type="button" class="ssw-worker" data-worker="test" aria-pressed="false">
+          <span class="ssw-worker-title">12 MB upload test</span>
+          <span class="ssw-worker-role">Tester · Storage</span>
+          <span class="ssw-state waiting"><span></span>Waiting · 18 min</span>
+          <span class="ssw-worker-action">Needs Sui endpoint access</span>
+        </button>
+        <button type="button" class="ssw-worker" data-worker="dns" aria-pressed="false">
+          <span class="ssw-worker-title">Restore Sui access</span>
+          <span class="ssw-worker-role">Operations · DevOps</span>
+          <span class="ssw-state running"><span></span>Working · 6 min</span>
+          <span class="ssw-worker-action">Comparing runner access</span>
+        </button>
+      </div>
+      <details class="ssw-history"><summary>1 completed assignment</summary><button type="button" data-worker="sdk" class="ssw-history-item">SDK owner handoff <span>Programmer · result retained</span></button></details>
+      <div class="ssw-owner-note"><i data-lucide="users" aria-hidden="true"></i><span>Role owners persist.<br>Workers finish and close.</span></div>
+    </aside>
+    <main class="ssw-conversation" aria-label="Selected conversation">
+      <div class="ssw-pane-head"><div><h3 id="ssw-room-title"># Project room</h3><p id="ssw-room-subtitle">Architect, test, and operations coordination</p></div><span class="ssw-small" id="ssw-room-state">3 role owners</span></div>
+      <div id="ssw-brief" class="ssw-brief" hidden></div>
+      <div id="ssw-message-list" class="ssw-messages" aria-live="polite"></div>
+      <div class="ssw-compose"><label for="ssw-draft">Message as project lead</label><div class="ssw-compose-row"><textarea id="ssw-draft" rows="2" placeholder="Ask a question or redirect this work…"></textarea><button type="button" id="ssw-preview-message" aria-label="Preview your message"><i data-lucide="arrow-up" aria-hidden="true"></i></button></div><span id="ssw-draft-status" class="ssw-small">Concept preview · messages stay in this view</span></div>
+    </main>
+    <section class="ssw-design" aria-label="Related BPMN and work evidence">
+      <div class="ssw-pane-head"><div><h3>Design in context</h3><p>Birth → Storage · illustrative BPMN</p></div><button type="button" id="ssw-pin" class="ssw-icon-button" aria-pressed="false" aria-label="Keep the selected activity in view"><i data-lucide="pin" aria-hidden="true"></i></button></div>
+      <div class="ssw-design-toolbar"><span>Approved behavior</span><span class="ssw-overlay-key"><span></span>Work overlay</span></div>
+      <div class="ssw-bpmn" aria-label="Birth and storage processes">
+        <svg viewBox="0 0 360 355" role="img" aria-labelledby="ssw-bpmn-title ssw-bpmn-desc">
+          <title id="ssw-bpmn-title">Birth supplies an ownership identity to the storage upload flow</title>
+          <desc id="ssw-bpmn-desc">Two BPMN pools. Birth creates the Cybling, obtains its Sui identity, and supplies it to storage. Storage accepts the identity, uploads data, and verifies ownership. Upload verification is waiting for endpoint access. Select a labeled activity below to inspect its work.</desc>
+          <defs><marker id="ssw-sequence-arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0 L7 3.5 L0 7 Z" fill="currentColor"/></marker><marker id="ssw-message-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 L7 4 L0 8" fill="none" stroke="currentColor"/></marker></defs>
+          <g class="ssw-pool"><rect x="8" y="12" width="161" height="328"/><rect x="190" y="12" width="161" height="328"/><path d="M8 47H169 M190 47H351"/></g>
+          <g class="ssw-svg-text"><text x="88" y="34" text-anchor="middle">Birth</text><text x="270" y="34" text-anchor="middle">Storage</text></g>
+          <g class="ssw-sequence"><path d="M88 83V106"/><path d="M88 152V180"/><path d="M88 226V286"/><path d="M270 83V106"/><path d="M270 152V180"/><path d="M270 226V248"/><path d="M270 294V312"/></g>
+          <g class="ssw-events"><circle cx="88" cy="72" r="11"/><circle cx="270" cy="72" r="11"/><circle cx="88" cy="299" r="12" class="ssw-end"/><circle cx="270" cy="325" r="12" class="ssw-end"/></g>
+          <g class="ssw-task" data-node-shape="birth"><rect x="32" y="106" width="112" height="46" rx="7"/><text x="88" y="125" text-anchor="middle"><tspan x="88">Create</tspan><tspan x="88" dy="15">Cybling</tspan></text></g>
+          <g class="ssw-task" data-node-shape="owner"><rect x="32" y="180" width="112" height="46" rx="7"/><text x="88" y="199" text-anchor="middle"><tspan x="88">Obtain Sui</tspan><tspan x="88" dy="15">owner identity</tspan></text></g>
+          <g class="ssw-task" data-node-shape="sdk"><rect x="214" y="106" width="112" height="46" rx="7"/><text x="270" y="125" text-anchor="middle"><tspan x="270">Accept owner</tspan><tspan x="270" dy="15">through SDK</tspan></text></g>
+          <g class="ssw-task" data-node-shape="upload"><rect x="214" y="180" width="112" height="46" rx="7"/><text x="270" y="207" text-anchor="middle">Upload data</text></g>
+          <g class="ssw-task" data-node-shape="verify"><rect x="214" y="248" width="112" height="46" rx="7"/><text x="270" y="267" text-anchor="middle"><tspan x="270">Verify data</tspan><tspan x="270" dy="15">and ownership</tspan></text></g>
+          <g class="ssw-message-flow"><circle cx="145" cy="203" r="3"/><path d="M148 203H181V129H213"/></g>
+          <g class="ssw-focus-outline" id="ssw-node-focus"><rect x="210" y="244" width="120" height="54" rx="10"/></g>
+        </svg>
+      </div>
+      <div class="ssw-node-picker" aria-label="Inspect activity"><button type="button" data-node="sdk">SDK handoff</button><button type="button" data-node="upload">Upload</button><button type="button" data-node="verify" class="selected" aria-pressed="true">Verification</button></div>
+      <div id="ssw-node-detail" class="ssw-node-detail" aria-live="polite"></div>
+      <button type="button" id="ssw-blocker" class="ssw-blocker"><span class="ssw-blocker-icon"><i data-lucide="unlink" aria-hidden="true"></i></span><span><strong>Waiting on Sui endpoint access</strong><span>DevOps owns this · 1 worker active</span><span class="ssw-blocker-link">Follow the repair <span aria-hidden="true">→</span></span></span></button>
+      <details class="ssw-evidence"><summary>Evidence and baseline</summary><dl><dt>Current run</dt><dd>Blocked before end-to-end verification.</dd><dt>Endpoint check</dt><dd>DNS lookup returned ENOTFOUND.</dd><dt>Last passing run</dt><dd>Not linked. Prior success is reported, not verified here.</dd><dt>SDK assignment</dt><dd>Implementation result retained. Integration remains unverified.</dd></dl></details>
+    </section>
+  </div>
+  <footer class="ssw-footer"><span id="ssw-footer-context">Project room · outcome stays in view</span><span>Sample work states · no live agents connected</span></footer>
+</div>
+<style>
+#ssw-agent-concept{--ssw-bg:light-dark(#ffffff,#181c22);--ssw-side:light-dark(#f5f6f8,#14181e);--ssw-ink:light-dark(#202d3a,#e6ebf1);--ssw-sub:light-dark(#596878,#a7b5c6);--ssw-line:light-dark(#dde3e9,#353e49);--ssw-accent:light-dark(#2c5fa2,#97c1ff);--ssw-active:light-dark(#eaf1fb,#23364f);--ssw-amber:light-dark(#875013,#f0be77);--ssw-amber-bg:light-dark(#fff6e7,#382b1e);--ssw-green:light-dark(#25684e,#94d3b8);--ssw-green-bg:light-dark(#edf7f1,#21372d);color:var(--ssw-ink);background:var(--ssw-bg);font:13px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;border:1px solid var(--ssw-line);border-radius:12px;overflow:hidden;isolation:isolate;text-align:left}
+#ssw-agent-concept *{box-sizing:border-box}
+#ssw-agent-concept h2,#ssw-agent-concept h3,#ssw-agent-concept p{margin:0}
+#ssw-agent-concept button,#ssw-agent-concept textarea{font:inherit;color:inherit}
+#ssw-agent-concept button{cursor:pointer}
+#ssw-agent-concept button:focus-visible,#ssw-agent-concept summary:focus-visible,#ssw-agent-concept textarea:focus-visible{outline:2px solid var(--ssw-accent);outline-offset:2px}
+#ssw-agent-concept strong{font-weight:600}
+#ssw-agent-concept button:disabled{cursor:default;opacity:.6}
+#ssw-agent-concept .ssw-top{padding:14px 20px;display:flex;align-items:center;justify-content:space-between;gap:14px;border-bottom:1px solid var(--ssw-line);padding-right:104px;flex-wrap:wrap}
+#ssw-agent-concept .ssw-brand{display:flex;gap:9px;align-items:center;flex-wrap:wrap}
+#ssw-agent-concept .ssw-mark{background:var(--ssw-ink);color:var(--ssw-bg);border-radius:6px;width:24px;height:24px;text-align:center;padding-top:2px;font-weight:600}
+#ssw-agent-concept .ssw-divider{color:var(--ssw-sub);margin:0 3px}
+#ssw-agent-concept .ssw-concept{font-size:11px;color:var(--ssw-sub)}
+#ssw-agent-concept .ssw-goal{padding:18px 20px 14px;border-bottom:1px solid var(--ssw-line)}
+#ssw-agent-concept .ssw-eyebrow{font-size:11px;letter-spacing:.09em;color:var(--ssw-sub);display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+#ssw-agent-concept .ssw-tag{font-size:11px;letter-spacing:0;text-transform:none;padding:2px 7px;background:var(--ssw-side);border-radius:4px}
+#ssw-agent-concept h2{font-size:19px;line-height:1.35;font-weight:600;margin:8px 0 5px}
+#ssw-agent-concept .ssw-goal p{color:var(--ssw-sub);font-size:12px}
+#ssw-agent-concept .ssw-goal-footer{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:11px;color:var(--ssw-sub);margin-top:13px}
+#ssw-agent-concept .ssw-state{display:inline-flex;align-items:center;gap:5px;font-size:11px}
+#ssw-agent-concept .ssw-state>span:first-child{width:6px;height:6px;flex:0 0 6px;border-radius:50%;background:currentColor}
+#ssw-agent-concept .ssw-state.waiting{color:var(--ssw-amber)}
+#ssw-agent-concept .ssw-state.running{color:var(--ssw-accent)}
+#ssw-agent-concept .ssw-state.complete{color:var(--ssw-green)}
+#ssw-agent-concept .ssw-layout{display:grid;grid-template-columns:180px minmax(0,1.14fr) minmax(0,1fr);align-items:stretch}
+#ssw-agent-concept .ssw-sidebar{background:var(--ssw-side);padding:18px 10px 16px;border-right:1px solid var(--ssw-line);min-width:0}
+#ssw-agent-concept .ssw-label{font-size:11px;letter-spacing:.08em;color:var(--ssw-sub);padding:0 7px;display:flex;justify-content:space-between;align-items:center;gap:5px}
+#ssw-agent-concept .ssw-label>span{letter-spacing:0;font-size:11px}
+#ssw-agent-concept .ssw-channel-list{display:grid;gap:3px;margin-top:8px}
+#ssw-agent-concept .ssw-channel{display:flex;align-items:center;gap:8px;background:transparent;border:0;border-radius:5px;text-align:left;padding:7px;font-size:12px;min-width:0}
+#ssw-agent-concept .ssw-channel>span:first-child{color:var(--ssw-sub);font-size:15px}
+#ssw-agent-concept .ssw-channel.selected{background:var(--ssw-active);color:var(--ssw-accent)}
+#ssw-agent-concept .ssw-count{font-size:11px;margin-left:auto;border-radius:3px;padding:0 5px;background:var(--ssw-amber-bg);color:var(--ssw-amber)}
+#ssw-agent-concept .ssw-section-label{margin-top:26px;margin-bottom:8px}
+#ssw-agent-concept .ssw-worker-list{display:grid;gap:7px}
+#ssw-agent-concept .ssw-worker{display:flex;flex-direction:column;gap:4px;text-align:left;border:1px solid transparent;background:var(--ssw-bg);border-radius:6px;padding:10px 8px;width:100%}
+#ssw-agent-concept .ssw-worker.selected{border-color:var(--ssw-accent);background:var(--ssw-active)}
+#ssw-agent-concept .ssw-worker-title{font-weight:600;font-size:12px}
+#ssw-agent-concept .ssw-worker-role{font-size:11px;color:var(--ssw-sub)}
+#ssw-agent-concept .ssw-worker-action{font-size:11px;color:var(--ssw-sub);margin-top:1px}
+#ssw-agent-concept .ssw-history{margin-top:16px;padding:0 7px;font-size:11px;color:var(--ssw-sub)}
+#ssw-agent-concept summary{cursor:pointer}
+#ssw-agent-concept .ssw-history-item{padding:8px 0;border:0;background:transparent;text-align:left;font-size:11px}
+#ssw-agent-concept .ssw-history-item span{display:block;color:var(--ssw-sub);font-size:11px}
+#ssw-agent-concept .ssw-owner-note{display:flex;align-items:flex-start;gap:7px;color:var(--ssw-sub);font-size:11px;padding:20px 7px 0}
+#ssw-agent-concept .ssw-owner-note svg{width:14px;height:14px;flex-shrink:0;margin-top:2px}
+#ssw-agent-concept .ssw-conversation{min-width:0;display:flex;flex-direction:column;border-right:1px solid var(--ssw-line)}
+#ssw-agent-concept .ssw-pane-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;padding:16px;border-bottom:1px solid var(--ssw-line);min-height:76px}
+#ssw-agent-concept h3{font-size:13px;font-weight:600}
+#ssw-agent-concept .ssw-pane-head p{font-size:11px;color:var(--ssw-sub);margin-top:3px}
+#ssw-agent-concept .ssw-small{font-size:11px;color:var(--ssw-sub)}
+#ssw-agent-concept #ssw-room-state{white-space:nowrap;margin-top:2px}
+#ssw-agent-concept .ssw-brief{padding:12px 16px;background:var(--ssw-side);border-bottom:1px solid var(--ssw-line);font-size:11px}
+#ssw-agent-concept .ssw-brief[hidden]{display:none}
+#ssw-agent-concept .ssw-brief strong{display:block;font-size:12px;margin-bottom:5px}
+#ssw-agent-concept .ssw-brief dl{margin:0;display:grid;grid-template-columns:48px minmax(0,1fr);gap:5px 8px}
+#ssw-agent-concept .ssw-brief dt{color:var(--ssw-sub)}
+#ssw-agent-concept .ssw-brief dd{margin:0}
+#ssw-agent-concept .ssw-messages{padding:17px 16px;display:flex;flex-direction:column;gap:19px;flex:1}
+#ssw-agent-concept .ssw-message{display:grid;grid-template-columns:27px minmax(0,1fr);gap:9px;align-items:start}
+#ssw-agent-concept .ssw-avatar{width:27px;height:27px;border-radius:6px;background:var(--ssw-side);border:1px solid var(--ssw-line);font-size:11px;display:flex;align-items:center;justify-content:center;color:var(--ssw-sub);font-weight:600}
+#ssw-agent-concept .ssw-message-head{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap;margin-bottom:5px}
+#ssw-agent-concept .ssw-message-head strong{font-size:12px}
+#ssw-agent-concept .ssw-message-head span{font-size:11px;color:var(--ssw-sub)}
+#ssw-agent-concept .ssw-message p{font-size:12px;line-height:1.6}
+#ssw-agent-concept .ssw-message-action{border:0;background:transparent;color:var(--ssw-accent);padding:7px 0 0;font-size:11px;text-align:left}
+#ssw-agent-concept .ssw-message-evidence{margin-top:8px;border-left:2px solid var(--ssw-line);padding-left:8px;font-size:11px;color:var(--ssw-sub);overflow-wrap:anywhere}
+#ssw-agent-concept .ssw-compose{margin:0 14px 14px;padding:10px;border:1px solid var(--ssw-line);border-radius:7px}
+#ssw-agent-concept .ssw-compose label{font-size:11px;font-weight:600;display:block;margin-bottom:5px}
+#ssw-agent-concept .ssw-compose-row{display:flex;gap:7px;align-items:flex-end}
+#ssw-agent-concept .ssw-compose textarea{resize:vertical;width:100%;min-width:0;border:0;outline-offset:0;background:var(--ssw-bg);font-size:12px;padding:0;min-height:43px}
+#ssw-agent-concept .ssw-compose-row button{background:var(--ssw-ink);color:var(--ssw-bg);border:0;border-radius:5px;flex-shrink:0;width:27px;height:27px;display:grid;place-items:center}
+#ssw-agent-concept .ssw-compose-row button svg{width:15px;height:15px}
+#ssw-agent-concept .ssw-compose .ssw-small{display:block;margin-top:8px}
+#ssw-agent-concept .ssw-design{min-width:0}
+#ssw-agent-concept .ssw-icon-button{padding:3px;border:0;background:transparent;color:var(--ssw-accent);display:grid;place-items:center}
+#ssw-agent-concept .ssw-icon-button svg{width:14px;height:14px}
+#ssw-agent-concept .ssw-design-toolbar{padding:12px 15px 0;display:flex;justify-content:space-between;gap:6px;font-size:11px;color:var(--ssw-sub)}
+#ssw-agent-concept .ssw-overlay-key{display:flex;align-items:center;gap:5px}
+#ssw-agent-concept .ssw-overlay-key>span{width:7px;height:7px;border-radius:2px;background:var(--ssw-amber)}
+#ssw-agent-concept .ssw-bpmn{padding:8px 8px 0;max-width:410px;margin:0 auto}
+#ssw-agent-concept .ssw-bpmn>svg{width:100%;height:auto;display:block;color:var(--ssw-sub)}
+#ssw-agent-concept .ssw-pool rect{fill:var(--ssw-bg);stroke:var(--ssw-line);stroke-width:1}
+#ssw-agent-concept .ssw-pool path{fill:none;stroke:var(--ssw-line)}
+#ssw-agent-concept .ssw-svg-text text{fill:var(--ssw-ink);font-size:12px;font-weight:600}
+#ssw-agent-concept .ssw-sequence path{fill:none;stroke:currentColor;stroke-width:1.25;marker-end:url(#ssw-sequence-arrow)}
+#ssw-agent-concept .ssw-events circle{fill:var(--ssw-bg);stroke:currentColor;stroke-width:1.3}
+#ssw-agent-concept .ssw-events .ssw-end{stroke-width:3}
+#ssw-agent-concept .ssw-task rect{fill:var(--ssw-side);stroke:var(--ssw-line);stroke-width:1.3}
+#ssw-agent-concept .ssw-task text{fill:var(--ssw-ink);font-size:12px}
+#ssw-agent-concept .ssw-task[data-node-shape="verify"] rect{fill:var(--ssw-amber-bg);stroke:var(--ssw-amber)}
+#ssw-agent-concept .ssw-message-flow path{fill:none;stroke:currentColor;stroke-width:1.25;stroke-dasharray:4 3;marker-end:url(#ssw-message-arrow)}
+#ssw-agent-concept .ssw-message-flow circle{fill:var(--ssw-bg);stroke:currentColor}
+#ssw-agent-concept .ssw-focus-outline rect{fill:none;stroke:var(--ssw-accent);stroke-width:1.6;stroke-dasharray:3 3}
+#ssw-agent-concept .ssw-node-picker{display:flex;gap:5px;flex-wrap:wrap;padding:5px 14px 12px}
+#ssw-agent-concept .ssw-node-picker button{border:1px solid var(--ssw-line);background:var(--ssw-bg);font-size:11px;padding:4px 7px;border-radius:4px}
+#ssw-agent-concept .ssw-node-picker button.selected{background:var(--ssw-active);border-color:var(--ssw-accent);color:var(--ssw-accent)}
+#ssw-agent-concept .ssw-node-detail{padding:12px 15px;border-top:1px solid var(--ssw-line);font-size:11px}
+#ssw-agent-concept .ssw-node-detail strong{font-size:12px;display:block;margin-bottom:5px}
+#ssw-agent-concept .ssw-node-detail p{color:var(--ssw-sub);margin-top:5px;line-height:1.55}
+#ssw-agent-concept .ssw-node-detail button{font-size:11px;padding:7px 0 0;border:0;background:transparent;color:var(--ssw-accent);text-align:left}
+#ssw-agent-concept .ssw-blocker{display:flex;width:calc(100% - 28px);gap:9px;text-align:left;margin:0 14px 13px;padding:11px;background:var(--ssw-amber-bg);border:1px solid color-mix(in srgb,var(--ssw-amber) 25%,transparent);border-radius:6px;color:var(--ssw-ink)}
+#ssw-agent-concept .ssw-blocker-icon{color:var(--ssw-amber);padding-top:2px}
+#ssw-agent-concept .ssw-blocker-icon svg{width:15px;height:15px}
+#ssw-agent-concept .ssw-blocker strong{font-size:11px;display:block}
+#ssw-agent-concept .ssw-blocker>span>span{display:block;font-size:11px;color:var(--ssw-sub);margin-top:3px}
+#ssw-agent-concept .ssw-blocker .ssw-blocker-link{color:var(--ssw-amber);margin-top:6px}
+#ssw-agent-concept .ssw-evidence{padding:0 15px 16px;font-size:11px}
+#ssw-agent-concept .ssw-evidence summary{color:var(--ssw-sub)}
+#ssw-agent-concept .ssw-evidence dl{margin:10px 0 0;font-size:11px;display:grid;gap:4px}
+#ssw-agent-concept .ssw-evidence dt{font-weight:600}
+#ssw-agent-concept .ssw-evidence dd{margin:0 0 6px;color:var(--ssw-sub)}
+#ssw-agent-concept .ssw-footer{padding:9px 16px;border-top:1px solid var(--ssw-line);display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;background:var(--ssw-side);font-size:11px;color:var(--ssw-sub)}
+@media(min-width:851px){#ssw-agent-concept[data-diagram-first="true"] .ssw-conversation{order:2}#ssw-agent-concept[data-diagram-first="true"] .ssw-design{order:1}#ssw-agent-concept[data-diagram-first="true"] .ssw-layout{grid-template-columns:180px minmax(0,1fr) minmax(0,1.14fr)}}
+@media(max-width:850px){#ssw-agent-concept .ssw-layout{grid-template-columns:165px minmax(0,1fr)}#ssw-agent-concept .ssw-design{grid-column:1/-1;border-top:1px solid var(--ssw-line);display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start}#ssw-agent-concept .ssw-design>.ssw-pane-head{grid-column:1/-1}#ssw-agent-concept .ssw-design-toolbar{grid-column:1/-1}#ssw-agent-concept .ssw-bpmn{grid-column:1;grid-row:3/7;width:100%}#ssw-agent-concept .ssw-node-picker{grid-column:2;margin-top:15px}#ssw-agent-concept .ssw-node-detail{grid-column:2;border-top:0}#ssw-agent-concept .ssw-blocker{grid-column:2}#ssw-agent-concept .ssw-evidence{grid-column:2}}
+@media(max-width:530px){#ssw-agent-concept .ssw-top{padding:12px}#ssw-agent-concept .ssw-brand{gap:6px}#ssw-agent-concept .ssw-brand>strong{font-size:12px}#ssw-agent-concept .ssw-brand>span:last-child{font-size:11px}#ssw-agent-concept .ssw-goal{padding:14px}#ssw-agent-concept h2{font-size:17px}#ssw-agent-concept .ssw-layout{display:flex;flex-direction:column}#ssw-agent-concept .ssw-sidebar{border-right:0;border-bottom:1px solid var(--ssw-line);padding:12px}#ssw-agent-concept .ssw-channel-list{grid-template-columns:repeat(2,minmax(0,1fr))}#ssw-agent-concept .ssw-worker-list{grid-template-columns:1fr}#ssw-agent-concept .ssw-section-label{margin-top:16px}#ssw-agent-concept .ssw-worker{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 8px}#ssw-agent-concept .ssw-worker-role{grid-column:1;grid-row:2}#ssw-agent-concept .ssw-worker>.ssw-state{grid-column:2;grid-row:1}#ssw-agent-concept .ssw-worker-action{grid-column:1/-1}#ssw-agent-concept .ssw-owner-note{display:none}#ssw-agent-concept .ssw-history{margin-top:10px}#ssw-agent-concept .ssw-conversation{border-right:0}#ssw-agent-concept .ssw-design{display:block}#ssw-agent-concept .ssw-bpmn{max-width:375px}#ssw-agent-concept .ssw-node-picker{margin-top:0}#ssw-agent-concept .ssw-node-detail{border-top:1px solid var(--ssw-line)}}
+@media(pointer:coarse){#ssw-agent-concept button{min-height:44px}#ssw-agent-concept .ssw-compose textarea{font-size:16px}#ssw-agent-concept .ssw-compose-row button{width:44px;height:44px}#ssw-agent-concept summary{min-height:44px;padding-top:10px}}
+</style>
+<script>
+(function(){
+ const root=document.getElementById('ssw-agent-concept');
+ const rooms={
+  project:{title:'# Project room',subtitle:'Architect, test, and operations coordination',state:'3 role owners',node:'verify',messages:[
+   {who:'You',role:'Project lead',initial:'HL',time:'10:02',text:'Use the Cybling created by the birth flow to own the uploaded data. Keep this incremental. Demonstrate it through the SDK with the real 12 MB test.'},
+   {who:'Storage architect',role:'Owns design',initial:'AR',time:'10:05',text:'The intended change is the owner handoff between birth and storage. I have assigned the SDK change and its test. The existing birth and upload behavior must be preserved.',action:'Inspect the SDK handoff',target:'review'},
+   {who:'Storage test lead',role:'Owns verification',initial:'TE',time:'10:18',text:'The upload test cannot reach the Sui endpoint because its hostname does not resolve. This run does not establish whether the application works. I have sent the access failure to DevOps.',evidence:'Endpoint lookup: ENOTFOUND · affected scenario: 12 MB ownership upload',action:'Open the waiting test',target:'test'},
+   {who:'DevOps coordinator',role:'Owns test environment',initial:'OP',time:'10:20',text:'I have assigned one worker to restore endpoint access from the test runner. It will diagnose the existing setup and verify the connection. Application behavior is outside this repair.',action:'Follow the endpoint repair',target:'dns'}]},
+  storage:{title:'# Storage',subtitle:'Storage architect and test lead',state:'1 dependency',node:'upload',messages:[
+   {who:'Storage architect',role:'Owns design',initial:'AR',time:'10:05',text:'Storage should accept the ownership identity supplied by birth through the SDK. This assignment does not introduce a new identity system or alter the birth flow.',action:'Open the design review',target:'review'},
+   {who:'SDK programmer',role:'Assignment completed',initial:'PR',time:'10:14',text:'The SDK owner handoff implementation is ready for verification. This completes my implementation assignment; it does not establish that the full upload scenario passes.',action:'Inspect the completed assignment',target:'sdk'},
+   {who:'Storage test lead',role:'Owns verification',initial:'TE',time:'10:18',text:'End-to-end verification is waiting on Sui endpoint access. DevOps owns that dependency. The upload goal remains open.',action:'Open the waiting test',target:'test'}]},
+  birth:{title:'# Birth',subtitle:'Birth architect · component responsibility',state:'No active worker',node:'owner',messages:[
+   {who:'Birth architect',role:'Owns design',initial:'AR',time:'10:06',text:'Birth supplies the ownership identity to storage. The requested increment preserves birth behavior and the existing funding and claim constraints.'},
+   {who:'Storage architect',role:'Owns receiving component',initial:'AR',time:'10:09',text:'I am reviewing how the SDK receives that identity. If the interface requires a change to birth behavior, I will bring that decision back to this conversation.',action:'Open the interface review',target:'review'}]},
+  operations:{title:'# Operations',subtitle:'DevOps coordinator · project responsibility',state:'1 worker active',node:'verify',messages:[
+   {who:'Storage test lead',role:'Requests environment repair',initial:'TE',time:'10:18',text:'The configured Sui hostname returns ENOTFOUND from the test runner. The 12 MB ownership upload cannot proceed. The cause has not been established.',evidence:'Shared dependency: Sui endpoint access · one affected test assignment'},
+   {who:'DevOps coordinator',role:'Assigns bounded work',initial:'OP',time:'10:20',text:'The endpoint repair worker owns this investigation. Restore access through the existing documented setup and demonstrate it from the test runner. Do not change ownership, funding, or claim behavior.',action:'Open the repair assignment',target:'dns'},
+   {who:'Endpoint repair worker',role:'Reports observed activity',initial:'OP',time:'10:26',text:'I am comparing name resolution from the host with resolution from the runner. The configured resolver is Tailscale; that alone does not establish the cause.',evidence:'Observed activity: comparing resolver results · last update 20 seconds ago'}]}
+ };
+ const workers={
+  review:{title:'Owner handoff review',subtitle:'Architect worker · accountable to Storage architect',state:'Working · 4 min',channel:'storage',node:'sdk',goal:'Keep the owner handoff within the agreed SDK boundary.',scope:'Birth → SDK → Storage. Preserve existing behavior.',done:'Confirm the interface and identify any required behavior change.',messages:[
+   {who:'Storage architect',role:'Assignment owner',initial:'AR',time:'10:22',text:'Review the SDK owner handoff against the approved behavior. Explain any mismatch before expanding the implementation.'},
+   {who:'Architect worker',role:'Owner handoff review',initial:'AR',time:'10:26',text:'I am checking that storage receives the identity already produced by birth. I am comparing the SDK input with the receiving operation; I have not identified a need for an additional abstraction.',evidence:'Observed activity: reading the SDK boundary · last update 35 seconds ago'}]},
+  test:{title:'12 MB upload test',subtitle:'Test worker · accountable to Storage test lead',state:'Waiting · 18 min',channel:'storage',node:'verify',goal:'Verify a real 12 MB upload owned by the newly created Cybling.',scope:'Run the named end-to-end scenario through the SDK.',done:'Demonstrate stored data, retrieval, and the expected owner.',messages:[
+   {who:'Storage test lead',role:'Assignment owner',initial:'TE',time:'10:08',text:'Run the real ownership upload scenario. Record the environment and distinguish failed checks from checks that could not run.'},
+   {who:'Test worker',role:'12 MB upload test',initial:'TE',time:'10:18',text:'I cannot start the service-dependent portion because the Sui hostname does not resolve. I have recorded the failure and handed the environment dependency to DevOps. No end-to-end pass is claimed.',evidence:'Endpoint lookup: ENOTFOUND · application outcome: not verified',action:'See who is fixing access',target:'dns'},
+   {who:'Storage test lead',role:'Owns resumption',initial:'TE',time:'10:20',text:'This assignment is waiting on the existing endpoint repair. When DevOps verifies access, rerun this scenario using the same acceptance criteria. Do not open another network investigation.'}]},
+  dns:{title:'Restore Sui access',subtitle:'Operations worker · accountable to DevOps',state:'Working · 6 min',channel:'operations',node:'verify',goal:'Restore access to the configured Sui endpoint from the test runner.',scope:'Existing endpoint-access setup. Preserve application behavior.',done:'Verify DNS resolution and the required service connection from the runner.',messages:[
+   {who:'DevOps coordinator',role:'Assignment owner',initial:'OP',time:'10:20',text:'Diagnose the endpoint-access failure and repair the existing setup. If the repair requires a broader change, return the evidence and proposed next step before expanding the work.'},
+   {who:'Endpoint repair worker',role:'Restore Sui access',initial:'OP',time:'10:23',text:'The runner lookup returned ENOTFOUND. The host uses the Tailscale resolver. I have not yet established whether the failure is specific to the runner or shared by the host.',evidence:'Attempt 1 · observed result: DNS failure · no repair verified'},
+   {who:'Endpoint repair worker',role:'Current activity',initial:'OP',time:'10:26',text:'I am comparing resolution in the two execution contexts. The next result will establish where access fails. I have not changed the application or the protected ownership state.',evidence:'Observed activity: comparing resolver results · last update 20 seconds ago'},
+   {who:'DevOps coordinator',role:'Completion boundary',initial:'OP',time:'10:26',text:'After access is demonstrated from the runner, return the repair evidence. I will release the waiting upload test; its application result remains a separate outcome.',action:'Return to the waiting upload test',target:'test'}]},
+  sdk:{title:'SDK owner handoff',subtitle:'Programmer worker · accountable to Storage architect',state:'Completed',channel:'storage',node:'sdk',goal:'Pass the existing Cybling owner identity through the SDK.',scope:'The agreed SDK handoff. No birth redesign.',done:'Implementation delivered to the architect; end-to-end verification remains separate.',messages:[
+   {who:'Storage architect',role:'Assignment owner',initial:'AR',time:'10:07',text:'Expose the existing ownership identity through the agreed SDK path. Preserve the existing flows.'},
+   {who:'SDK programmer',role:'Assignment result',initial:'PR',time:'10:14',text:'The implementation has been handed back for review and testing. This worker assignment is complete. The feature remains open until the real ownership upload scenario is demonstrated.'},
+   {who:'Storage test lead',role:'Verification pending',initial:'TE',time:'10:18',text:'The end-to-end result is still unknown because the test environment cannot reach Sui.',action:'Open the verification assignment',target:'test'}]}
+ };
+ const nodes={
+  sdk:{name:'Accept owner through SDK',state:'Implementation delivered · review active',detail:'Work scope: the handoff from birth to storage. End-to-end behavior has not been verified.',action:'View the architect worker',worker:'review',x:210,y:102},
+  upload:{name:'Upload data',state:'End-to-end execution not verified',detail:'Uses the identity supplied through the SDK. The named test is waiting on endpoint access.',action:'View the test assignment',worker:'test',x:210,y:176},
+  verify:{name:'Verify data and ownership',state:'Waiting on an environment dependency',detail:'The 12 MB scenario must demonstrate data retrieval and the expected owner. DNS repair is outside this behavior flow.',action:'View the waiting test',worker:'test',x:210,y:244},
+  owner:{name:'Obtain Sui owner identity',state:'Preserve the existing birth behavior',detail:'Storage receives this identity through the SDK. No change to funding or claim is part of the current assignment.',action:'View the interface review',worker:'review',x:28,y:176}
+ };
+ const saved=window.openai?.widgetState||{};
+ let selectedWorker=workers[saved.privateContent?.worker]?saved.privateContent.worker:null;
+ let selectedChannel=rooms[saved.privateContent?.channel]?saved.privateContent.channel:'project';
+ let selectedNode=nodes[saved.privateContent?.node]?saved.privateContent.node:'verify';
+ let pinned=saved.privateContent?.pinned===true;
+ const drafts={};
+ function escape(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+ function persist(){try{window.openai?.setWidgetState?.({modelContent:{selectedAssignment:selectedWorker?workers[selectedWorker].title:null,conversation:selectedChannel,focusedActivity:nodes[selectedNode].name},privateContent:{worker:selectedWorker,channel:selectedChannel,node:selectedNode,pinned}})?.catch(()=>{});}catch(e){}}
+ function messageHtml(m){return '<article class="ssw-message"><span class="ssw-avatar">'+escape(m.initial)+'</span><div><div class="ssw-message-head"><strong>'+escape(m.who)+'</strong><span>'+escape(m.time)+'</span></div><div class="ssw-small" style="margin-bottom:5px">'+escape(m.role)+'</div><p>'+escape(m.text)+'</p>'+(m.evidence?'<div class="ssw-message-evidence">'+escape(m.evidence)+'</div>':'')+(m.action?'<button type="button" class="ssw-message-action" data-open-worker="'+escape(m.target)+'">'+escape(m.action)+' →</button>':'')+'</div></article>';}
+ function renderNode(){const n=nodes[selectedNode];root.querySelector('#ssw-node-detail').innerHTML='<strong>'+escape(n.name)+'</strong><span>'+escape(n.state)+'</span><p>'+escape(n.detail)+'</p><button type="button" data-open-worker="'+n.worker+'">'+escape(n.action)+' →</button>';const rect=root.querySelector('#ssw-node-focus rect');rect.setAttribute('x',n.x);rect.setAttribute('y',n.y);root.querySelectorAll('[data-node]').forEach(b=>{const on=b.dataset.node===selectedNode;b.classList.toggle('selected',on);b.setAttribute('aria-pressed',String(on));});}
+ function render(){const view=selectedWorker?workers[selectedWorker]:rooms[selectedChannel];root.querySelector('#ssw-room-title').textContent=view.title;root.querySelector('#ssw-room-subtitle').textContent=view.subtitle;root.querySelector('#ssw-room-state').textContent=view.state;const brief=root.querySelector('#ssw-brief');brief.hidden=!selectedWorker;if(selectedWorker)brief.innerHTML='<strong>One assignment. One completion boundary.</strong><dl><dt>Goal</dt><dd>'+escape(view.goal)+'</dd><dt>Scope</dt><dd>'+escape(view.scope)+'</dd><dt>Done</dt><dd>'+escape(view.done)+'</dd></dl>';root.querySelector('#ssw-message-list').innerHTML=view.messages.map(messageHtml).join('');root.querySelectorAll('[data-worker]').forEach(b=>{b.classList.toggle('selected',b.dataset.worker===selectedWorker);b.setAttribute('aria-pressed',String(b.dataset.worker===selectedWorker));});root.querySelectorAll('[data-channel]').forEach(b=>{const on=b.dataset.channel===selectedChannel;b.classList.toggle('selected',on);b.setAttribute('aria-pressed',String(on));});const key=selectedWorker||selectedChannel;root.querySelector('#ssw-draft').value=drafts[key]||'';root.querySelector('#ssw-draft-status').textContent='Concept preview · messages stay in this view';root.querySelector('#ssw-footer-context').textContent=selectedWorker?'Assignment: '+view.title+' · parent outcome stays in view':view.title+' · outcome stays in view';const pin=root.querySelector('#ssw-pin');pin.setAttribute('aria-pressed',String(pinned));pin.setAttribute('aria-label',pinned?'Activity pinned; click to follow worker selection':'Follow worker selection; click to pin this activity');pin.style.color=pinned?'var(--ssw-accent)':'var(--ssw-sub)';renderNode();}
+ function openWorker(id){if(!workers[id])return;drafts[selectedWorker||selectedChannel]=root.querySelector('#ssw-draft').value;selectedWorker=id;selectedChannel=workers[id].channel;if(!pinned)selectedNode=workers[id].node;render();persist();}
+ root.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.worker){openWorker(b.dataset.worker);return;}if(b.dataset.openWorker){openWorker(b.dataset.openWorker);return;}if(b.dataset.channel){drafts[selectedWorker||selectedChannel]=root.querySelector('#ssw-draft').value;selectedWorker=null;selectedChannel=b.dataset.channel;if(!pinned)selectedNode=rooms[selectedChannel].node;render();persist();return;}if(b.dataset.node){selectedNode=b.dataset.node;renderNode();persist();return;}if(b.id==='ssw-blocker'){openWorker('dns');return;}if(b.id==='ssw-pin'){pinned=!pinned;render();persist();return;}if(b.id==='ssw-preview-message'){const input=root.querySelector('#ssw-draft');const text=input.value.trim();if(!text){root.querySelector('#ssw-draft-status').textContent='Write a message to preview it in this conversation.';return;}const view=selectedWorker?workers[selectedWorker]:rooms[selectedChannel];view.messages.push({who:'You',role:'Project lead · local preview',initial:'HL',time:'Draft',text});drafts[selectedWorker||selectedChannel]='';render();root.querySelector('#ssw-draft-status').textContent='Preview only · no agent received this message.';}});
+ root.querySelector('#ssw-draft').addEventListener('input',e=>{drafts[selectedWorker||selectedChannel]=e.target.value;});
+ render();
+ if(globalThis.Tweak){const settings={diagramFirst:false};const t=new Tweak({container:root,onChange:()=>{root.dataset.diagramFirst=String(settings.diagramFirst);}});t.addToggle(settings,'diagramFirst',{label:'Put the diagram before the conversation'});}
+})();
+</script>

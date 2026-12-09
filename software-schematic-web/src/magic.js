@@ -108,7 +108,7 @@ export function ownedBpmnGraph(xml, diagramPath, parser = new DOMParser()) {
   for (const element of document.getElementsByTagName('*')) {
     if (element.namespaceURI !== 'http://www.omg.org/spec/BPMN/20100524/MODEL' || !element.getAttribute('id')) continue;
     const type = `bpmn:${element.localName[0].toUpperCase()}${element.localName.slice(1)}`;
-    const value = { id: element.getAttribute('id'), type, label: element.getAttribute('name') || '', name: element.getAttribute('ssw:architecturalName') || null, status: element.getAttribute('ssw:implementationStatus') || 'open', diagramPath };
+    const value = { id: element.getAttribute('id'), type, label: element.getAttribute('name') || '', name: element.getAttribute('ssw:architecturalName') || null, status: element.getAttribute('ssw:implementationStatus') || 'closed', diagramPath };
     if (['bpmn:SequenceFlow', 'bpmn:MessageFlow', 'bpmn:Association', 'bpmn:DataInputAssociation', 'bpmn:DataOutputAssociation'].includes(type)) {
       value.source = element.getAttribute('sourceRef'); value.target = element.getAttribute('targetRef'); flows.push(value);
     } else if (allowedShapes.has(type)) nodes.push(value);
