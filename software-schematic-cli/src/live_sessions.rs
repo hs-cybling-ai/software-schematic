@@ -127,7 +127,11 @@ pub struct Question {
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub enum GoalStatus { Active, Completed, Replaced }
+pub enum GoalStatus {
+    Active,
+    Completed,
+    Replaced,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -180,17 +184,31 @@ impl Session {
         }
     }
     fn project_goals(&mut self) {
-        self.goal = self.goals.iter().filter(|g| g.status == GoalStatus::Active)
-            .map(|g| g.text.as_str()).collect::<Vec<_>>().join("\n\n");
+        self.goal = self
+            .goals
+            .iter()
+            .filter(|g| g.status == GoalStatus::Active)
+            .map(|g| g.text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n\n");
     }
     fn add_goal(&mut self, text: String) -> String {
         let text = text.trim().to_string();
         self.arm_execution();
-        if let Some(goal) = self.goals.iter().find(|g| g.status == GoalStatus::Active && g.text == text) {
+        if let Some(goal) = self
+            .goals
+            .iter()
+            .find(|g| g.status == GoalStatus::Active && g.text == text)
+        {
             return goal.id.clone();
         }
         let id = identity(&[&self.id, "build-goal", &self.goals.len().to_string(), &text]);
-        self.goals.push(BuildGoal { id: id.clone(), text, status: GoalStatus::Active, history: vec![] });
+        self.goals.push(BuildGoal {
+            id: id.clone(),
+            text,
+            status: GoalStatus::Active,
+            history: vec![],
+        });
         self.project_goals();
         self.arm_execution();
         self.revision += 1;
@@ -258,11 +276,27 @@ pub enum Command {
         session_id: String,
         goal: String,
     },
-    AddGoal { session_id: String, goal: String },
-    ListGoals { session_id: String },
-    RefocusGoal { session_id: String, goal_id: String, goal: String },
-    ReplaceGoals { session_id: String, goal_ids: Vec<String>, goal: String },
-    CompleteGoal { session_id: String, goal_id: String },
+    AddGoal {
+        session_id: String,
+        goal: String,
+    },
+    ListGoals {
+        session_id: String,
+    },
+    RefocusGoal {
+        session_id: String,
+        goal_id: String,
+        goal: String,
+    },
+    ReplaceGoals {
+        session_id: String,
+        goal_ids: Vec<String>,
+        goal: String,
+    },
+    CompleteGoal {
+        session_id: String,
+        goal_id: String,
+    },
     AddGoalTask {
         session_id: String,
         scope_of_change: String,
@@ -475,16 +509,25 @@ impl LiveState {
     }
     /// Registrations are ephemeral capacity; attempts retain worker IDs and evidence.
     fn retire_inactive_workers(&mut self, time: u64) -> usize {
-        let active: std::collections::BTreeSet<_> = self.sessions.values()
+        let active: std::collections::BTreeSet<_> = self
+            .sessions
+            .values()
             .flat_map(|session| session.tasks.values())
             .filter_map(|task| task.attempt.as_ref())
-            .map(|attempt| attempt.worker_id.as_str()).collect();
-        let completed: std::collections::BTreeSet<_> = self.sessions.values()
+            .map(|attempt| attempt.worker_id.as_str())
+            .collect();
+        let completed: std::collections::BTreeSet<_> = self
+            .sessions
+            .values()
             .flat_map(|session| session.tasks.values())
             .flat_map(|task| task.attempts.iter())
-            .map(|attempt| attempt.worker_id.as_str()).collect();
-        let connected: std::collections::BTreeSet<_> = self.sessions.values()
-            .filter_map(|session| session.connected_claim_worker.as_deref()).collect();
+            .map(|attempt| attempt.worker_id.as_str())
+            .collect();
+        let connected: std::collections::BTreeSet<_> = self
+            .sessions
+            .values()
+            .filter_map(|session| session.connected_claim_worker.as_deref())
+            .collect();
         let before = self.workers.len();
         self.workers.retain(|id, worker| {
             if active.contains(id.as_str()) || connected.contains(id.as_str()) {
@@ -493,7 +536,11 @@ impl LiveState {
             let native = id.starts_with("ssw-native-");
             // Allow registration and claim in separate transactions. Native IDs
             // are per attempt; connected hosts can reuse their registration.
-            let ttl = if native { 5 * 60 * 1000 } else { 24 * 60 * 60 * 1000 };
+            let ttl = if native {
+                5 * 60 * 1000
+            } else {
+                24 * 60 * 60 * 1000
+            };
             !(native && completed.contains(id.as_str()))
                 && time.saturating_sub(worker.last_contact) < ttl
         });
@@ -781,7 +828,9 @@ impl LiveState {
             // Compatibility: setGoal now adds by default. Destructive goal
             // changes require an explicit target through refocus/replace.
             Command::SetGoal { session_id, goal } | Command::AddGoal { session_id, goal } => {
-                if goal.trim().is_empty() { return Err(fail("controller goal is empty")); }
+                if goal.trim().is_empty() {
+                    return Err(fail("controller goal is empty"));
+                }
                 let session = self.session(&session_id)?;
                 let goal_id = session.add_goal(goal);
                 serde_json::json!({"accepted":true,"goalId":goal_id,"goals":session.goals})
@@ -790,10 +839,19 @@ impl LiveState {
                 let session = self.session(&session_id)?;
                 serde_json::json!({"sessionId":session_id,"goals":session.goals})
             }
-            Command::RefocusGoal { session_id, goal_id, goal } => {
-                if goal.trim().is_empty() { return Err(fail("refocused goal is empty")); }
+            Command::RefocusGoal {
+                session_id,
+                goal_id,
+                goal,
+            } => {
+                if goal.trim().is_empty() {
+                    return Err(fail("refocused goal is empty"));
+                }
                 let session = self.session(&session_id)?;
-                let target = session.goals.iter_mut().find(|g| g.id == goal_id && g.status == GoalStatus::Active)
+                let target = session
+                    .goals
+                    .iter_mut()
+                    .find(|g| g.id == goal_id && g.status == GoalStatus::Active)
                     .ok_or_else(|| fail("refocus requires an existing active goal ID"))?;
                 if target.text != goal.trim() {
                     target.history.push(target.text.clone());
@@ -803,23 +861,44 @@ impl LiveState {
                 }
                 serde_json::json!({"accepted":true,"goalId":goal_id,"goals":session.goals})
             }
-            Command::ReplaceGoals { session_id, goal_ids, goal } => {
-                if goal.trim().is_empty() || goal_ids.is_empty() { return Err(fail("replace requires explicit active goal IDs and a nonempty goal")); }
+            Command::ReplaceGoals {
+                session_id,
+                goal_ids,
+                goal,
+            } => {
+                if goal.trim().is_empty() || goal_ids.is_empty() {
+                    return Err(fail(
+                        "replace requires explicit active goal IDs and a nonempty goal",
+                    ));
+                }
                 let session = self.session(&session_id)?;
-                if goal_ids.iter().any(|id| !session.goals.iter().any(|g| &g.id == id && g.status == GoalStatus::Active)) {
+                if goal_ids.iter().any(|id| {
+                    !session
+                        .goals
+                        .iter()
+                        .any(|g| &g.id == id && g.status == GoalStatus::Active)
+                }) {
                     return Err(fail("replace targets must be existing active goal IDs"));
                 }
                 for target in &mut session.goals {
-                    if goal_ids.contains(&target.id) { target.status = GoalStatus::Replaced; }
+                    if goal_ids.contains(&target.id) {
+                        target.status = GoalStatus::Replaced;
+                    }
                 }
                 let goal_id = session.add_goal(goal);
                 session.project_goals();
                 session.revision += 1;
                 serde_json::json!({"accepted":true,"goalId":goal_id,"goals":session.goals})
             }
-            Command::CompleteGoal { session_id, goal_id } => {
+            Command::CompleteGoal {
+                session_id,
+                goal_id,
+            } => {
                 let session = self.session(&session_id)?;
-                let target = session.goals.iter_mut().find(|g| g.id == goal_id && g.status == GoalStatus::Active)
+                let target = session
+                    .goals
+                    .iter_mut()
+                    .find(|g| g.id == goal_id && g.status == GoalStatus::Active)
                     .ok_or_else(|| fail("complete requires an existing active goal ID"))?;
                 target.status = GoalStatus::Completed;
                 session.project_goals();
@@ -1596,26 +1675,72 @@ mod tests {
         let (_dir, mut store, session) = setup();
         let (task, _) = claim(&mut store, &session);
         let active = "ssw-native-active".to_string();
-        store.state.sessions.get_mut(&session).unwrap().tasks.get_mut(&task)
-            .unwrap().attempt.as_mut().unwrap().worker_id = active.clone();
-        let mut historical = store.state.sessions[&session].tasks[&task].attempt.clone().unwrap();
+        store
+            .state
+            .sessions
+            .get_mut(&session)
+            .unwrap()
+            .tasks
+            .get_mut(&task)
+            .unwrap()
+            .attempt
+            .as_mut()
+            .unwrap()
+            .worker_id = active.clone();
+        let mut historical = store.state.sessions[&session].tasks[&task]
+            .attempt
+            .clone()
+            .unwrap();
         historical.worker_id = "ssw-native-completed".into();
-        store.state.sessions.get_mut(&session).unwrap().tasks.get_mut(&task)
-            .unwrap().attempts.push(historical);
-        for id in [&active, "ssw-native-completed", "ssw-native-abandoned", "ssw-native-fresh", "connected-old", "connected-reserved"] {
-            store.state.workers.insert(id.to_string(), Worker {
-                reasoning_effort: "low".into(), id: id.into(), provider: "local".into(),
-                capacity: 1, remote: false,
-                last_contact: if id == "ssw-native-fresh" || id == "ssw-native-completed" { now() } else { 0 },
-            });
+        store
+            .state
+            .sessions
+            .get_mut(&session)
+            .unwrap()
+            .tasks
+            .get_mut(&task)
+            .unwrap()
+            .attempts
+            .push(historical);
+        for id in [
+            &active,
+            "ssw-native-completed",
+            "ssw-native-abandoned",
+            "ssw-native-fresh",
+            "connected-old",
+            "connected-reserved",
+        ] {
+            store.state.workers.insert(
+                id.to_string(),
+                Worker {
+                    reasoning_effort: "low".into(),
+                    id: id.into(),
+                    provider: "local".into(),
+                    capacity: 1,
+                    remote: false,
+                    last_contact: if id == "ssw-native-fresh" || id == "ssw-native-completed" {
+                        now()
+                    } else {
+                        0
+                    },
+                },
+            );
         }
-        store.state.sessions.get_mut(&session).unwrap().connected_claim_worker = Some("connected-reserved".into());
+        store
+            .state
+            .sessions
+            .get_mut(&session)
+            .unwrap()
+            .connected_claim_worker = Some("connected-reserved".into());
         let sessions = serde_json::to_value(&store.state.sessions).unwrap();
         assert_eq!(store.state.retire_inactive_workers(now()), 3);
         assert!(store.state.workers.contains_key(&active));
         assert!(store.state.workers.contains_key("ssw-native-fresh"));
         assert!(store.state.workers.contains_key("connected-reserved"));
-        assert_eq!(serde_json::to_value(&store.state.sessions).unwrap(), sessions);
+        assert_eq!(
+            serde_json::to_value(&store.state.sessions).unwrap(),
+            sessions
+        );
         assert_eq!(store.state.retire_inactive_workers(now()), 0);
     }
 
@@ -1630,7 +1755,9 @@ mod tests {
         let before = serde_json::to_value(&store.state.sessions).unwrap();
         let reopened = Store::open(dir.path(), "project").unwrap();
         assert!(!reopened.state.workers.contains_key("ssw-native-abandoned"));
-        let disk = crate::workflow_graph::load_live(&store.path).unwrap().unwrap();
+        let disk = crate::workflow_graph::load_live(&store.path)
+            .unwrap()
+            .unwrap();
         assert!(!disk.workers.contains_key("ssw-native-abandoned"));
         assert_eq!(serde_json::to_value(&disk.sessions).unwrap(), before);
     }
@@ -1639,39 +1766,136 @@ mod tests {
     fn goals_precede_design_and_publication_creates_work_without_execute() {
         let directory = tempfile::tempdir().unwrap();
         let mut store = Store::open(directory.path(), "project").unwrap();
-        let opened = store.command(Command::Open { chat_id: "early".into(), name: "Future feature".into(), goal: "Build the documented runtime".into() }).unwrap();
+        let opened = store
+            .command(Command::Open {
+                chat_id: "early".into(),
+                name: "Future feature".into(),
+                goal: "Build the documented runtime".into(),
+            })
+            .unwrap();
         let id = opened["sessionId"].as_str().unwrap().to_string();
-        store.command(Command::AddGoal { session_id: id.clone(), goal: "Execute the core system tests and report gaps".into() }).unwrap();
+        store
+            .command(Command::AddGoal {
+                session_id: id.clone(),
+                goal: "Execute the core system tests and report gaps".into(),
+            })
+            .unwrap();
         assert!(store.state.nodes.is_empty());
         assert!(store.state.sessions[&id].tasks.is_empty());
         assert!(store.state.sessions[&id].execution_request > 0);
-        let original_goals = store.state.sessions[&id].goals.iter().map(|g| g.id.clone()).collect::<Vec<_>>();
-        store.command(Command::RegisterWorker { worker_id: "early-worker".into(), provider: "local".into(), capacity: 1, remote: false }).unwrap();
-        assert!(store.command(Command::Claim { session_id: id.clone(), worker_id: "early-worker".into(), task_id: None, scope_ref: None }).unwrap().get("task").is_none());
+        let original_goals = store.state.sessions[&id]
+            .goals
+            .iter()
+            .map(|g| g.id.clone())
+            .collect::<Vec<_>>();
+        store
+            .command(Command::RegisterWorker {
+                worker_id: "early-worker".into(),
+                provider: "local".into(),
+                capacity: 1,
+                remote: false,
+            })
+            .unwrap();
+        assert!(
+            store
+                .command(Command::Claim {
+                    session_id: id.clone(),
+                    worker_id: "early-worker".into(),
+                    task_id: None,
+                    scope_ref: None
+                })
+                .unwrap()
+                .get("task")
+                .is_none()
+        );
         // Design publication supplies its real scope; no Execute command occurs.
         let scopes = BTreeMap::from([("A".into(), vec!["A".into()])]);
         store.reconcile(vec![input("A")], &scopes).unwrap();
-        store.command(Command::Start { chat_id: "early".into(), name: "Future feature".into(), scope_ref: "A".into() }).unwrap();
+        store
+            .command(Command::Start {
+                chat_id: "early".into(),
+                name: "Future feature".into(),
+                scope_ref: "A".into(),
+            })
+            .unwrap();
         store.reconcile(vec![input("A")], &scopes).unwrap();
-        let context = store.command(Command::Claim { session_id: id.clone(), worker_id: "early-worker".into(), task_id: None, scope_ref: None }).unwrap();
+        let context = store
+            .command(Command::Claim {
+                session_id: id.clone(),
+                worker_id: "early-worker".into(),
+                task_id: None,
+                scope_ref: None,
+            })
+            .unwrap();
         assert_eq!(context["task"]["purpose"], "evaluate");
         assert_eq!(context["goals"].as_array().unwrap().len(), 2);
         let task = context["task"]["id"].as_str().unwrap().to_string();
-        let attempt = context["task"]["attempt"]["id"].as_str().unwrap().to_string();
+        let attempt = context["task"]["attempt"]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
         activity(&mut store, &id, &task, &attempt);
-        store.command(Command::ReconcileTasks { session_id: id.clone(), node_ref: "A".into(), generation: 1, decisions: vec![], additions: vec![ScopedTask { scope_of_change: "Implement the documented value".into(), description: "Return the specified value".into(), depends_on: vec![] }] }).unwrap();
-        store.command(Command::Result { session_id: id.clone(), task_id: task, attempt_id: attempt, outcome: "satisfied".into(), summary: "Compared documented flow to source".into(), checks: vec!["Identified a documented implementation gap".into()], changed_paths: vec![] }).unwrap();
-        let implementation = store.command(Command::Claim { session_id: id.clone(), worker_id: "early-worker".into(), task_id: None, scope_ref: None }).unwrap();
+        store
+            .command(Command::ReconcileTasks {
+                session_id: id.clone(),
+                node_ref: "A".into(),
+                generation: 1,
+                decisions: vec![],
+                additions: vec![ScopedTask {
+                    scope_of_change: "Implement the documented value".into(),
+                    description: "Return the specified value".into(),
+                    depends_on: vec![],
+                }],
+            })
+            .unwrap();
+        store
+            .command(Command::Result {
+                session_id: id.clone(),
+                task_id: task,
+                attempt_id: attempt,
+                outcome: "satisfied".into(),
+                summary: "Compared documented flow to source".into(),
+                checks: vec!["Identified a documented implementation gap".into()],
+                changed_paths: vec![],
+            })
+            .unwrap();
+        let implementation = store
+            .command(Command::Claim {
+                session_id: id.clone(),
+                worker_id: "early-worker".into(),
+                task_id: None,
+                scope_ref: None,
+            })
+            .unwrap();
         assert_eq!(implementation["task"]["purpose"], "implement");
-        assert_eq!(store.state.sessions[&id].goals.iter().map(|g| g.id.clone()).collect::<Vec<_>>(), original_goals);
+        assert_eq!(
+            store.state.sessions[&id]
+                .goals
+                .iter()
+                .map(|g| g.id.clone())
+                .collect::<Vec<_>>(),
+            original_goals
+        );
     }
 
     #[test]
     fn adding_early_goals_respects_an_explicit_pause() {
         let (_directory, mut store, id) = setup();
-        store.command(Command::Execute { session_id: id.clone(), running: false, task_id: None, scope_ref: None }).unwrap();
+        store
+            .command(Command::Execute {
+                session_id: id.clone(),
+                running: false,
+                task_id: None,
+                scope_ref: None,
+            })
+            .unwrap();
         let request = store.state.sessions[&id].execution_request;
-        store.command(Command::AddGoal { session_id: id.clone(), goal: "Run tests after design".into() }).unwrap();
+        store
+            .command(Command::AddGoal {
+                session_id: id.clone(),
+                goal: "Run tests after design".into(),
+            })
+            .unwrap();
         assert!(store.state.sessions[&id].paused);
         assert_eq!(store.state.sessions[&id].execution_request, request);
     }
@@ -1681,18 +1905,43 @@ mod tests {
         let (directory, mut store, id) = setup();
         let (task_id, attempt_id) = claim(&mut store, &id);
         let original = store.state.sessions[&id].goals[0].id.clone();
-        let add = store.command(Command::AddGoal { session_id: id.clone(), goal: "Run sponsor tests".into() }).unwrap();
+        let add = store
+            .command(Command::AddGoal {
+                session_id: id.clone(),
+                goal: "Run sponsor tests".into(),
+            })
+            .unwrap();
         let test_goal = add["goalId"].as_str().unwrap().to_string();
         // Both the compatibility setter and repeated open must preserve goals.
-        store.command(Command::SetGoal { session_id: id.clone(), goal: "Build storage".into() }).unwrap();
-        store.command(Command::Open { chat_id: "chat".into(), name: "Build and test".into(), goal: "Run sponsor tests".into() }).unwrap();
-        let listed = store.command(Command::ListGoals { session_id: id.clone() }).unwrap();
+        store
+            .command(Command::SetGoal {
+                session_id: id.clone(),
+                goal: "Build storage".into(),
+            })
+            .unwrap();
+        store
+            .command(Command::Open {
+                chat_id: "chat".into(),
+                name: "Build and test".into(),
+                goal: "Run sponsor tests".into(),
+            })
+            .unwrap();
+        let listed = store
+            .command(Command::ListGoals {
+                session_id: id.clone(),
+            })
+            .unwrap();
         assert_eq!(listed["goals"].as_array().unwrap().len(), 3);
         assert_eq!(listed["goals"][0]["id"], original);
         let current = &store.state.sessions[&id];
         assert!(!current.paused);
-        assert_eq!(current.tasks[&task_id].attempt.as_ref().unwrap().id, attempt_id);
-        assert!(current.goal.contains("Run sponsor tests") && current.goal.contains("Build storage"));
+        assert_eq!(
+            current.tasks[&task_id].attempt.as_ref().unwrap().id,
+            attempt_id
+        );
+        assert!(
+            current.goal.contains("Run sponsor tests") && current.goal.contains("Build storage")
+        );
         let restored = Store::open(directory.path(), "project").unwrap();
         assert_eq!(restored.state.sessions[&id].goals[1].id, test_goal);
         assert_eq!(restored.state.sessions[&id].goals.len(), 3);
@@ -1702,21 +1951,67 @@ mod tests {
     fn explicit_refocus_replace_and_completion_retain_goal_history() {
         let (_directory, mut store, id) = setup();
         let original = store.state.sessions[&id].goals[0].id.clone();
-        let test = store.command(Command::AddGoal { session_id: id.clone(), goal: "Run sponsor tests".into() }).unwrap()["goalId"].as_str().unwrap().to_string();
-        store.command(Command::RefocusGoal { session_id: id.clone(), goal_id: original.clone(), goal: "Finish storage core".into() }).unwrap();
+        let test = store
+            .command(Command::AddGoal {
+                session_id: id.clone(),
+                goal: "Run sponsor tests".into(),
+            })
+            .unwrap()["goalId"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        store
+            .command(Command::RefocusGoal {
+                session_id: id.clone(),
+                goal_id: original.clone(),
+                goal: "Finish storage core".into(),
+            })
+            .unwrap();
         assert_eq!(store.state.sessions[&id].goals[0].history, vec!["Design"]);
         assert!(store.state.sessions[&id].goal.contains("Run sponsor tests"));
-        assert!(store.command(Command::ReplaceGoals { session_id: id.clone(), goal_ids: vec![], goal: "Only birth".into() }).is_err());
+        assert!(
+            store
+                .command(Command::ReplaceGoals {
+                    session_id: id.clone(),
+                    goal_ids: vec![],
+                    goal: "Only birth".into()
+                })
+                .is_err()
+        );
         let before = store.state.sessions[&id].goal.clone();
-        assert!(store.command(Command::ReplaceGoals { session_id: id.clone(), goal_ids: vec![original.clone(), "missing".into()], goal: "Only birth".into() }).is_err());
+        assert!(
+            store
+                .command(Command::ReplaceGoals {
+                    session_id: id.clone(),
+                    goal_ids: vec![original.clone(), "missing".into()],
+                    goal: "Only birth".into()
+                })
+                .is_err()
+        );
         assert_eq!(store.state.sessions[&id].goal, before);
-        store.command(Command::ReplaceGoals { session_id: id.clone(), goal_ids: vec![original], goal: "Finish birth".into() }).unwrap();
+        store
+            .command(Command::ReplaceGoals {
+                session_id: id.clone(),
+                goal_ids: vec![original],
+                goal: "Finish birth".into(),
+            })
+            .unwrap();
         let current = &store.state.sessions[&id];
         assert_eq!(current.goals[0].status, GoalStatus::Replaced);
         assert!(!current.goal.contains("Finish storage core"));
-        assert!(current.goal.contains("Run sponsor tests") && current.goal.contains("Finish birth"));
-        store.command(Command::CompleteGoal { session_id: id.clone(), goal_id: test }).unwrap();
-        assert_eq!(store.state.sessions[&id].goals[1].status, GoalStatus::Completed);
+        assert!(
+            current.goal.contains("Run sponsor tests") && current.goal.contains("Finish birth")
+        );
+        store
+            .command(Command::CompleteGoal {
+                session_id: id.clone(),
+                goal_id: test,
+            })
+            .unwrap();
+        assert_eq!(
+            store.state.sessions[&id].goals[1].status,
+            GoalStatus::Completed
+        );
         assert_eq!(store.state.sessions[&id].goal, "Finish birth");
         assert!(!store.state.sessions[&id].paused);
     }
@@ -1726,13 +2021,37 @@ mod tests {
         let (_directory, mut store, id) = setup();
         let goal = store.state.sessions[&id].goals[0].id.clone();
         let tasks = store.state.sessions[&id].tasks.len();
-        store.command(Command::CompleteGoal { session_id: id.clone(), goal_id: goal }).unwrap();
-        let response = store.command(Command::Claim { session_id: id.clone(), worker_id: "worker".into(), task_id: None, scope_ref: None }).unwrap();
+        store
+            .command(Command::CompleteGoal {
+                session_id: id.clone(),
+                goal_id: goal,
+            })
+            .unwrap();
+        let response = store
+            .command(Command::Claim {
+                session_id: id.clone(),
+                worker_id: "worker".into(),
+                task_id: None,
+                scope_ref: None,
+            })
+            .unwrap();
         assert_eq!(response["waiting"], "no active build goals");
         assert_eq!(store.state.sessions[&id].tasks.len(), tasks);
         assert!(!store.state.sessions[&id].paused);
-        store.command(Command::AddGoal { session_id: id.clone(), goal: "Continue storage".into() }).unwrap();
-        let response = store.command(Command::Claim { session_id: id, worker_id: "worker".into(), task_id: None, scope_ref: None }).unwrap();
+        store
+            .command(Command::AddGoal {
+                session_id: id.clone(),
+                goal: "Continue storage".into(),
+            })
+            .unwrap();
+        let response = store
+            .command(Command::Claim {
+                session_id: id,
+                worker_id: "worker".into(),
+                task_id: None,
+                scope_ref: None,
+            })
+            .unwrap();
         assert!(response.get("task").is_some());
     }
 
@@ -1747,7 +2066,10 @@ mod tests {
         session.migrate_goal();
         session.migrate_goal();
         assert_eq!(session.goals.len(), 1);
-        assert_eq!(session.goals[0].text, "Build birth and execute storage tests");
+        assert_eq!(
+            session.goals[0].text,
+            "Build birth and execute storage tests"
+        );
         assert_eq!(session.tasks.keys().cloned().collect::<Vec<_>>(), task_ids);
     }
 

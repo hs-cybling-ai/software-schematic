@@ -445,13 +445,14 @@ pub fn doctor_project(project: impl AsRef<Path>, repair: bool) -> Result<DoctorR
         .is_some_and(|document| {
             document["mcp_servers"]["software_schematic"]["url"].as_str()
                 == project_runtime::native_mcp_url(&project).ok().as_deref()
-                || (document["mcp_servers"]["software_schematic"]["command"].as_str() == Some("./ssw")
-                && document["mcp_servers"]["software_schematic"]["args"]
-                    .as_array()
-                    .is_some_and(|args| {
-                        args.len() == 1
-                            && args.get(0).and_then(|value| value.as_str()) == Some("mcp")
-                    }))
+                || (document["mcp_servers"]["software_schematic"]["command"].as_str()
+                    == Some("./ssw")
+                    && document["mcp_servers"]["software_schematic"]["args"]
+                        .as_array()
+                        .is_some_and(|args| {
+                            args.len() == 1
+                                && args.get(0).and_then(|value| value.as_str()) == Some("mcp")
+                        }))
         });
     let managed = codex_managed
         && skills.iter().all(|name| {
@@ -534,8 +535,10 @@ fn update_codex_config(project: &Path) -> Result<()> {
     }
     document["mcp_servers"]["software_schematic"]["startup_timeout_sec"] = toml_edit::value(240);
     document["mcp_servers"]["software_schematic"]["required"] = toml_edit::value(true);
-    document["mcp_servers"]["software_schematic"]["startup_readiness"] = toml_edit::value("connection");
-    document["mcp_servers"]["software_schematic"]["default_tools_approval_mode"] = toml_edit::value("auto");
+    document["mcp_servers"]["software_schematic"]["startup_readiness"] =
+        toml_edit::value("connection");
+    document["mcp_servers"]["software_schematic"]["default_tools_approval_mode"] =
+        toml_edit::value("auto");
     for tool in [
         "get_live_node_definition",
         "get_live_sessions",
@@ -1671,7 +1674,10 @@ pub async fn serve(project: PathBuf, open_browser: bool) -> Result<()> {
     // off Tokio's I/O workers so concurrent proxy connections remain responsive.
     let load_project = project.clone();
     let runtime = tokio::task::spawn_blocking(move || {
-        project_runtime::ProjectRuntime::load(&load_project, schematic_graph::LoadOptions::default())
+        project_runtime::ProjectRuntime::load(
+            &load_project,
+            schematic_graph::LoadOptions::default(),
+        )
     })
     .await
     .map_err(|error| Error::Message(format!("project runtime startup failed: {error}")))??;
@@ -1698,8 +1704,10 @@ pub async fn serve(project: PathBuf, open_browser: bool) -> Result<()> {
                     reconciliation.live_state().await?;
                     reconciliation.sync_native_workers().await
                 })
-            }).await {
-                Ok(Ok(_)) => {},
+            })
+            .await
+            {
+                Ok(Ok(_)) => {}
                 Ok(Err(error)) => eprintln!("live design reconciliation: {error}"),
                 Err(error) => eprintln!("live design reconciliation task: {error}"),
             }
@@ -1729,7 +1737,8 @@ pub async fn serve(project: PathBuf, open_browser: bool) -> Result<()> {
     });
     let native_runtime = runtime.clone();
     tokio::spawn(async move {
-        if let Err(error) = project_runtime::serve_native_mcp(native_listener, native_runtime).await {
+        if let Err(error) = project_runtime::serve_native_mcp(native_listener, native_runtime).await
+        {
             eprintln!("native MCP endpoint failed: {error}");
         }
     });
@@ -2918,7 +2927,14 @@ mod tests {
         assert_eq!(server["required"].as_bool(), Some(true));
         assert_eq!(server["startup_readiness"].as_str(), Some("connection"));
         assert_eq!(server["default_tools_approval_mode"].as_str(), Some("auto"));
-        assert_eq!(server["url"].as_str(), Some(project_runtime::native_mcp_url(directory.path()).unwrap().as_str()));
+        assert_eq!(
+            server["url"].as_str(),
+            Some(
+                project_runtime::native_mcp_url(directory.path())
+                    .unwrap()
+                    .as_str()
+            )
+        );
         assert!(server.get("command").is_none());
         assert_eq!(
             diagram_before,

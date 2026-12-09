@@ -35,6 +35,8 @@ node --test scripts/release.test.mjs
 ./scripts/verify-release.sh --clean-export
 ```
 
+The source verification allowlist includes `artifacts/` for checked-in design previews and local release evidence. These files are source context only; release archives still contain only the executable and legal notices.
+
 The release helper can also validate a matching tag without changing Git:
 
 ```sh

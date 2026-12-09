@@ -200,7 +200,7 @@ Read get_live_sessions for this chat’s current session and goal. Add new goals
 
 After execute, read nativeProcessCount and launchDiagnostic in get_live_sessions. If the runtime has started installed native CLI workers, do not launch duplicate implementation workers. Otherwise use the host's native background agents and state-sharing tools to start as many independent implementation workers as available native capacity permits. Set implementation workers to Low thinking (reasoning_effort:"low" or native equivalent); the design/controller session uses High thinking. Give workers the implementationWorkerInstructions returned by get_live_sessions and the current sessionId, a unique workerId, and project identity. Existing workers keep running; avoid duplicate launches. The worker instructions contain the focused claim/code/check/result loop and automatic node/scope task updates.
 
-Keep controller questions connected to chat through supported native notifications/state sharing or a native background monitor of wait_for_live_work/get_live_sessions. Surface each unanswered question in the controller conversation and send its answer using action:answer; this monitor must not claim coding tasks. If the host cannot deliver background notifications, report that limitation and inspect pending questions on each controller interaction; never claim a question reached the phone app merely because it is persisted. Return control to the design chat once agents are launched. Report actual agents started and executing tasks; never wait for all code to finish or claim dispatch means execution. A connected native coordinator handles the same execution request when it originates from Play. Stop uses action:execute with running:false, cooperatively stopping all workers for this session. If the host cannot run background agents, report that specific limitation without inventing execution, requiring a browser click, or configuring a custom cloud API.
+Keep controller questions connected to chat through supported native notifications/state sharing or a native background monitor of wait_for_live_work/get_live_sessions. Surface each unanswered question as a human-readable prompt in the controller conversation. Use design language: name the affected feature or activity, explain the intended behavior that needs a decision, and ask one focused question with clear choices and their effects when useful. Translate worker jargon; do not make the developer interpret code symbols, task IDs, protocol fields, stack traces, or raw worker output to answer. Keep technical references in supporting context. Order unanswered blockers by downstream impact: ask first about the task holding up the most unique unfinished dependent tasks, including indirect dependents. Preserve the existing order for equal impact. Chat is the primary place to ask and answer blockers; never require editing a refreshing task row. Reuse accepted answers and consolidate duplicate questions. Send the answer using action:answer; this monitor must not claim coding tasks. If the host cannot deliver background notifications, report that limitation and inspect pending questions on each controller interaction; never claim a question reached the phone app merely because it is persisted. Return control to the design chat once agents are launched. Report actual agents started and executing tasks; never wait for all code to finish or claim dispatch means execution. A connected native coordinator handles the same execution request when it originates from Play. Stop uses action:execute with running:false, cooperatively stopping all workers for this session. If the host cannot run background agents, report that specific limitation without inventing execution, requiring a browser click, or configuring a custom cloud API.
 "#;
 
 pub const TASK_SKILL: &str = r#"---
@@ -303,7 +303,21 @@ pub fn install_skill_adapters(project: &Path) -> Result<()> {
         (project.join(".claude/commands"), "md"),
     ] {
         for (name, content, legacy) in [
-            ("task", TASK_SKILL, &[include_str!("../assets/skills/task-before-goal-first.md"), include_str!("../assets/skills/task-before-uniform-delivery.md"), include_str!("../assets/skills/task-before-additive-goals.md"), include_str!("../assets/skills/task-before-test-reports.md"), include_str!("../assets/skills/task-before-test-feedback.md"), include_str!("../assets/skills/task-before-design-quality-gate.md"), include_str!("../assets/skills/task-before-complete-diagrams.md"), include_str!("../assets/skills/task-before-continuous-goals.md"), include_str!("../assets/skills/task-before-bpmn-contract.md")][..]),
+            (
+                "task",
+                TASK_SKILL,
+                &[
+                    include_str!("../assets/skills/task-before-goal-first.md"),
+                    include_str!("../assets/skills/task-before-uniform-delivery.md"),
+                    include_str!("../assets/skills/task-before-additive-goals.md"),
+                    include_str!("../assets/skills/task-before-test-reports.md"),
+                    include_str!("../assets/skills/task-before-test-feedback.md"),
+                    include_str!("../assets/skills/task-before-design-quality-gate.md"),
+                    include_str!("../assets/skills/task-before-complete-diagrams.md"),
+                    include_str!("../assets/skills/task-before-continuous-goals.md"),
+                    include_str!("../assets/skills/task-before-bpmn-contract.md"),
+                ][..],
+            ),
             (
                 "design",
                 DESIGN_SKILL,
@@ -346,6 +360,7 @@ pub fn install_skill_adapters(project: &Path) -> Result<()> {
                 "build",
                 BUILD_SKILL,
                 &[
+                    include_str!("../assets/skills/build-before-readable-blockers.md"),
                     include_str!("../assets/skills/build-before-goal-first.md"),
                     include_str!("../assets/skills/build-before-uniform-delivery.md"),
                     include_str!("../assets/skills/build-before-additive-goals.md"),
@@ -429,18 +444,34 @@ mod tests {
 
     #[test]
     fn upgrades_design_to_required_automatic_bpmn_layout_for_both_hosts() {
-        for prior in [include_str!("../assets/skills/design-before-collaboration-layout.md"),include_str!("../assets/skills/design-before-automatic-bpmn-layout.md"),include_str!("../assets/skills/design-before-default-bpmn-layout.md")] {
-            let directory=tempfile::tempdir().unwrap();
-            for relative in [".codex/skills/design/SKILL.md",".claude/commands/design.md"] {
-                let path=directory.path().join(relative);fs::create_dir_all(path.parent().unwrap()).unwrap();fs::write(path,prior).unwrap();
+        for prior in [
+            include_str!("../assets/skills/design-before-collaboration-layout.md"),
+            include_str!("../assets/skills/design-before-automatic-bpmn-layout.md"),
+            include_str!("../assets/skills/design-before-default-bpmn-layout.md"),
+        ] {
+            let directory = tempfile::tempdir().unwrap();
+            for relative in [
+                ".codex/skills/design/SKILL.md",
+                ".claude/commands/design.md",
+            ] {
+                let path = directory.path().join(relative);
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(path, prior).unwrap();
             }
             install_skill_adapters(directory.path()).unwrap();
-            for relative in [".codex/skills/design/SKILL.md",".claude/commands/design.md"] {
-                let path=directory.path().join(relative);assert_eq!(fs::read_to_string(&path).unwrap(),DESIGN_SKILL);
-                fs::write(&path,"My customized design instructions.").unwrap();
+            for relative in [
+                ".codex/skills/design/SKILL.md",
+                ".claude/commands/design.md",
+            ] {
+                let path = directory.path().join(relative);
+                assert_eq!(fs::read_to_string(&path).unwrap(), DESIGN_SKILL);
+                fs::write(&path, "My customized design instructions.").unwrap();
             }
             install_skill_adapters(directory.path()).unwrap();
-            assert_eq!(fs::read_to_string(directory.path().join(".codex/skills/design/SKILL.md")).unwrap(),"My customized design instructions.");
+            assert_eq!(
+                fs::read_to_string(directory.path().join(".codex/skills/design/SKILL.md")).unwrap(),
+                "My customized design instructions."
+            );
         }
     }
 

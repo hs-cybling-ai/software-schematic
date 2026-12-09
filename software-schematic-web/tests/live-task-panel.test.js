@@ -52,10 +52,36 @@ describe('live task queue', () => {
     state.sessions.chat.questions.q = { id: 'q', taskId: 'a', generation: 1, text: 'Which region?', answer: null };
     const panel = createLiveTaskPanel(root, { command, navigate: vi.fn() }); panel.update(state);
     const input = root.querySelector('textarea'); input.value = 'The agreed region'; input.dispatchEvent(new Event('input'));
-    state.workers.w.lastContact = 1; panel.update(state); expect(root.querySelector('textarea').value).toBe('The agreed region');
+    document.body.append(root); input.focus(); input.setSelectionRange(4, 9);
+    state.workers.w.lastContact = 1; panel.update(state);
+    panel.selectedNode('storage/main.bpmn', 'Pool');
+    expect(root.querySelector('textarea')).toBe(input);
+    expect(document.activeElement).toBe(input);
+    expect([input.selectionStart, input.selectionEnd]).toEqual([4, 9]);
+    expect(root.querySelector('textarea').value).toBe('The agreed region');
+    expect(root.querySelectorAll('[aria-label="Design questions"] textarea')).toHaveLength(1);
     root.querySelector('form').dispatchEvent(new Event('submit', { cancelable: true }));
     expect(command).toHaveBeenCalledWith({ action: 'answer', sessionId: 'chat', questionId: 'q', answer: 'The agreed region' });
+    panel.selectedNode(null, null);
     expect(root.textContent).toContain('1 executing');
+    state.sessions.chat.questions.q.answer = 'The agreed region'; panel.update(state);
+    expect(root.querySelector('textarea')).toBeNull(); root.remove();
+  });
+  it('puts blockers with more downstream impact first and keeps ties stable', () => {
+    const root = document.createElement('div'), state = fixture();
+    const tasks = state.sessions.chat.tasks;
+    tasks.a.state = tasks.b.state = 'blocked';
+    tasks.c = { id: 'c', state: 'pending', dependsOn: ['b'] };
+    tasks.d = { id: 'd', state: 'pending', dependsOn: ['c'] };
+    state.sessions.chat.questions = {
+      low: { id: 'low', taskId: 'a', generation: 1, text: 'Isolated choice?' },
+      high: { id: 'high', taskId: 'b', generation: 1, text: 'Shared choice?' },
+      tie: { id: 'tie', taskId: 'a', generation: 1, text: 'Another isolated choice?' },
+    };
+    createLiveTaskPanel(root, { command: vi.fn(), navigate: vi.fn() }).update(state);
+    expect([...root.querySelectorAll('textarea')].map((field) => field.getAttribute('aria-label'))).toEqual([
+      'Answer: Shared choice?', 'Answer: Isolated choice?', 'Answer: Another isolated choice?',
+    ]);
   });
   it('does not confuse dispatched or expired work with execution', () => {
     expect(taskActivity({ state: 'dispatched' })).toContain('awaiting acknowledgement');

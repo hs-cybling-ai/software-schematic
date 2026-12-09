@@ -1,3 +1,4 @@
+import { blockerImpact, questionOrder } from './blocker-impact.js';
 export function centerPlanTarget(canvas, target) {
   const points = target.waypoints?.length ? target.waypoints : [{ x: target.x, y: target.y }, { x: target.x + target.width, y: target.y + target.height }];
   if (points.some((p) => !Number.isFinite(p.x) || !Number.isFinite(p.y))) { canvas.zoom('fit-viewport'); return; }
@@ -105,9 +106,11 @@ export function buildState(plan, now = Date.now()) {
 export function createBuildPlanPanel(root, { control, navigate, loadEvents }) {
   let initialActivePlan = null;
   let current = null, renderedKey = null, onSelect = () => {}, choices = [], selectedNode = null, viewedChatId = null;
-  const expanded = new Set(), drafts = new Map(), history = new Map();
+  const expanded = new Set(), drafts = new Map(), history = new Map(), questionForms = new Map();
+  const questions = el('section', null, 'plan-questions'); questions.setAttribute('aria-label', 'Design questions');
+  const orderQuestions = questionOrder(questions);
   const heading = el('div', null, 'plan-heading'), feedback = el('p', '', 'plan-feedback'), body = el('div');
-  feedback.setAttribute('role', 'status'); root.append(heading, feedback, body);
+  feedback.setAttribute('role', 'status'); root.append(heading, feedback, questions, body);
   async function send(action) {
     const plan = current;
     try { feedback.textContent = 'Saving…'; await control(plan, action); feedback.textContent = 'Saved · worker acknowledgment appears below.'; }
@@ -140,6 +143,19 @@ export function createBuildPlanPanel(root, { control, navigate, loadEvents }) {
     const controlFocus = focused?.dataset.focusKey;
     const cursor = focusKey ? [focused.selectionStart, focused.selectionEnd] : null;
     const oldScroll = root.scrollTop;
+    const impact = blockerImpact(plan?.manifest.workItems || [], (item) => item.workItemId, (item) => plan.progress.workItemStates[item.workItemId] !== 'complete');
+    const pending = (plan?.progress.execution?.questions || []).filter((q) => !q.answer && !['complete', 'stale'].includes(plan.progress.state)).sort((a, b) => impact(b.workItemId) - impact(a.workItemId));
+    const ids = new Set(pending.map((q) => `${plan.manifest.planId}:${q.id}`));
+    for (const [id, form] of questionForms) if (!ids.has(id)) { form.remove(); questionForms.delete(id); }
+    questions.hidden = !pending.length;
+    for (const q of pending) {
+      const id = `${plan.manifest.planId}:${q.id}`;
+      if (questionForms.has(id)) continue;
+      const section = el('section', null, 'plan-question'); section.append(el('strong', 'Design question'), el('p', q.text), el('p', 'Reply in your design chat, or answer here.'));
+      section.append(inputForm(`Answer: ${q.text}`, `answer:${id}`, 'Save answer', (answer) => send({ kind: 'answer', questionId: q.id, answer })));
+      questionForms.set(id, section); questions.append(section);
+    }
+    orderQuestions(pending.map((q) => questionForms.get(`${plan.manifest.planId}:${q.id}`)));
     current = plan; heading.replaceChildren(); body.replaceChildren();
     heading.append(el('h2', 'Build queue'));
     const chats = buildChats(choices);
@@ -282,14 +298,6 @@ export function createBuildPlanPanel(root, { control, navigate, loadEvents }) {
       if (result.diagnostic) details.append(el('p', result.diagnostic));
       if (step && presentation.state === 'complete' && item && plan.progress.workItemStates[item.workItemId] !== 'complete') details.append(el('p', 'Step verified · parent task awaits baseline/contract verification', 'plan-notice'));
       row.append(details);
-      // Questions belong to the parent; show once, on its first row.
-      if (item && rows.find((r) => r.item === item)?.step === step) for (const q of e.questions?.filter((q) => q.workItemId === item.workItemId) || []) {
-        const section = el('section', null, 'plan-question'); section.append(el('strong', q.blocking ? 'Decision needed' : 'Implementation question'), el('p', q.text));
-        for (const ref of q.entityRefs || []) section.append(targetLink(ref, 'Schematic'));
-        if (q.answer) section.append(el('p', `${q.answer} · ${q.acknowledged ? 'Worker acknowledged' : 'Awaiting worker'}`));
-        else section.append(inputForm(`Answer: ${q.text}`, `answer:${plan.manifest.planId}:${q.id}`, 'Save answer', (answer) => send({ kind: 'answer', questionId: q.id, answer })));
-        row.append(section);
-      }
       list.append(row);
     }
     body.append(list);

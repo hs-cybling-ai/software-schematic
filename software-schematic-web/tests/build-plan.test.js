@@ -197,7 +197,12 @@ describe('plan panel controls and navigation', () => {
     const { root, panel, plan } = mount();
     plan.progress.progressRevision++; plan.progress.execution.questions = [{ id: 'q', workItemId: 'base', entityRefs: ['child'], text: '<img src=x onerror=alert(1)>', blocking: true }];
     panel.update(plan, [], vi.fn()); const answer = root.querySelector('textarea'); answer.value = 'Use modeled behavior'; answer.dispatchEvent(new Event('input')); answer.focus();
+    answer.setSelectionRange(2, 6);
+    plan.progress.progressRevision++;
     panel.update(structuredClone(plan), [], vi.fn());
+    panel.selectedNode('main.bpmn', 'Another');
+    expect(root.querySelector('[aria-label="Design questions"] textarea')).toBe(answer);
+    expect([answer.selectionStart, answer.selectionEnd]).toEqual([2, 6]);
     expect(document.activeElement).toBe(answer); expect(answer.value).toBe('Use modeled behavior'); expect(root.querySelector('img')).toBeNull();
   });
 });

@@ -109,3 +109,23 @@ When invoked without a selector, the `build` skill SHALL list open build plans a
 #### Scenario: Plan implementation completes
 - **WHEN** every work item and integration check succeeds
 - **THEN** the skill publishes required edge and event implementation contracts, records final changed paths and checks, and completes the plan against the resulting graph revision
+
+### Requirement: Readable blocker questions and stable answers
+The controller SHALL surface unresolved blocker questions in the design chat using human-readable design language, naming the affected behavior and the decision needed rather than requiring interpretation of code identifiers or raw worker diagnostics. It SHALL send accepted answers to the existing runtime question and consolidate duplicates.
+
+If answer controls are shown in the browser, they SHALL appear in one dedicated questions area outside the refreshing task list. Runtime updates and node selection SHALL preserve the same unanswered question field, focus, selection, and draft. Answered, superseded, or cancelled questions SHALL be removed.
+
+#### Scenario: Progress updates while answering
+- **WHEN** the developer types an answer while worker progress or node selection changes
+- **THEN** the answer field remains mounted with its draft and cursor intact
+
+#### Scenario: A worker needs a design decision
+- **WHEN** a worker reports an unresolved behavioral conflict
+- **THEN** the controller asks a focused question in chat about the affected feature and the effects of the available choices and records the reply against that question
+
+### Requirement: Blocker impact ordering
+Blocker questions in chat and the browser SHALL be ordered by the number of unique unfinished tasks that depend directly or indirectly on the blocked task, greatest first. Completed and cancelled dependent tasks SHALL NOT increase impact. Equal-impact questions SHALL retain their existing order. Browser reordering SHALL wait until focus leaves the questions area so typing is uninterrupted.
+
+#### Scenario: A shared prerequisite blocks several tasks
+- **WHEN** one question blocks a task with several downstream dependents and another blocks an isolated task
+- **THEN** the shared prerequisite question appears first

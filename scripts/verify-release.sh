@@ -24,7 +24,7 @@ fi
 
 cd "$project_root"
 
-allowed_top_level='.codex .github .gitignore CONTRIBUTING.md LICENSE NOTICE README.md SECURITY.md THIRD_PARTY_NOTICES.md docs openspec scripts software-schematic-cli software-schematic-web'
+allowed_top_level='.codex .github .gitignore CONTRIBUTING.md LICENSE NOTICE README.md SECURITY.md THIRD_PARTY_NOTICES.md artifacts docs openspec scripts software-schematic-cli software-schematic-web'
 if command -v git >/dev/null 2>&1 && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   actual_top_level=$(git ls-files --cached --others --exclude-standard | cut -d/ -f1 | sort -u)
 else

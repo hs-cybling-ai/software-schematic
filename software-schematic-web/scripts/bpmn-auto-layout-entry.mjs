@@ -10,13 +10,19 @@ async function main() {
     if (major < 22 || (major === 22 && minor < 12)) throw new Error('BPMN layout requires Node.js 22.12 or newer');
     const moddle = new BpmnModdle();
     const { rootElement: definitions } = await moddle.fromXML(fs.readFileSync(process.argv[2], 'utf8'));
-    for (const process of definitions.rootElements.filter(element => element.$type === 'bpmn:Process')) {
+    function normalizeScope(process) {
+      for (const child of process.flowElements || []) {
+        if (child.$instanceOf('bpmn:SubProcess')) normalizeScope(child);
+      }
       for (const flow of (process.flowElements || []).filter(element => element.$type === 'bpmn:SequenceFlow')) {
         flow.sourceRef.outgoing ??= [];
         flow.targetRef.incoming ??= [];
         if (!flow.sourceRef.outgoing.includes(flow)) flow.sourceRef.outgoing.push(flow);
         if (!flow.targetRef.incoming.includes(flow)) flow.targetRef.incoming.push(flow);
       }
+    }
+    for (const process of definitions.rootElements.filter(element => element.$type === 'bpmn:Process')) {
+      normalizeScope(process);
     }
     const input = await moddle.toXML(definitions);
     const { xml, warnings } = await layoutProcess(input.xml);

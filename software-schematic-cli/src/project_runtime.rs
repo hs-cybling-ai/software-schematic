@@ -7,12 +7,12 @@ use crate::{
         BuildRequest, BuildState, BuildUpdate, BuildWorkItem, BuildWorkItemContext,
         BuildWorkItemState, CompleteBuildPlanRequest, CreateBuildPlanRequest,
         DAEMON_PROTOCOL_VERSION, DaemonDiscovery, DaemonHealth, GENERATED_CONTRACT_SCHEMA_VERSION,
-        GeneratedContractMetadata, GeneratedContractSubmission, InterviewRecord,
-        ProposalDecision, ProposalDecisionKind, ProposalRecord,
-        ProposalResumeSummary, ProposalState, RuntimeEvent, RuntimeWorkspaceSnapshot, SemanticBump,
-        SemanticVersion, WorkspaceLaunchState, serialize_generated_contract,
-        validate_browser_session, validate_build_plan, validate_generated_contract_submission,
-        validate_interview, validate_proposal, validate_runtime_workspace,
+        GeneratedContractMetadata, GeneratedContractSubmission, InterviewRecord, ProposalDecision,
+        ProposalDecisionKind, ProposalRecord, ProposalResumeSummary, ProposalState, RuntimeEvent,
+        RuntimeWorkspaceSnapshot, SemanticBump, SemanticVersion, WorkspaceLaunchState,
+        serialize_generated_contract, validate_browser_session, validate_build_plan,
+        validate_generated_contract_submission, validate_interview, validate_proposal,
+        validate_runtime_workspace,
     },
     schematic_graph::LoadOptions,
     schematic_mcp::SchematicMcp,
@@ -2581,16 +2581,19 @@ impl ProjectRuntime {
     pub(crate) async fn layout_state(&self) -> Result<crate::live_sessions::LiveState> {
         let (nodes, _) = self.graph.live_inventory().await;
         let mut state = self.live.lock().await.state.clone();
-        state.nodes = nodes.into_iter().map(|input| {
-            let id = input.id.clone();
-            let node = crate::live_sessions::Node {
-                status: input.status,
-                published_status: None,
-                generation: 0,
-                input,
-            };
-            (id, node)
-        }).collect();
+        state.nodes = nodes
+            .into_iter()
+            .map(|input| {
+                let id = input.id.clone();
+                let node = crate::live_sessions::Node {
+                    status: input.status,
+                    published_status: None,
+                    generation: 0,
+                    input,
+                };
+                (id, node)
+            })
+            .collect();
         Ok(state)
     }
 
@@ -2632,9 +2635,15 @@ impl ProjectRuntime {
     }
 
     pub async fn continuous_build_requested(&self) -> bool {
-        self.live.lock().await.state.sessions.values().any(|session| {
-            !session.paused && session.execution_request > 0 && session.has_active_goals()
-        })
+        self.live
+            .lock()
+            .await
+            .state
+            .sessions
+            .values()
+            .any(|session| {
+                !session.paused && session.execution_request > 0 && session.has_active_goals()
+            })
     }
 
     pub async fn stop_native_workers(&self) -> Result<()> {
@@ -2734,13 +2743,20 @@ impl ProjectRuntime {
         self.browser_launcher.open(&target).map_err(Error::Message)
     }
 
-    pub fn authenticate(&self, _legacy_token: &str, project_id: &str, generation: &str) -> Result<()> {
+    pub fn authenticate(
+        &self,
+        _legacy_token: &str,
+        project_id: &str,
+        generation: &str,
+    ) -> Result<()> {
         // Optional identity guards prevent stale clients targeting another
         // project/generation; they are not authentication credentials.
         if (!project_id.is_empty() && project_id != self.project_id.as_str())
             || (!generation.is_empty() && generation != self.generation.as_str())
         {
-            return Err(Error::Message("daemon project or generation mismatch".into()));
+            return Err(Error::Message(
+                "daemon project or generation mismatch".into(),
+            ));
         }
         self.touch();
         Ok(())
@@ -4529,13 +4545,14 @@ fn process_observation(pid: u32) -> ProcessObservation {
 pub async fn bind_project_mcp(project: &Path) -> Result<tokio::net::TcpListener> {
     let path = project.join(".ss/run/mcp-port.json");
     let preferred = read_json::<u16>(&path)?.unwrap_or(0);
-    let listener = match tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, preferred)).await {
-        Ok(listener) => listener,
-        Err(error) if preferred != 0 && error.kind() == std::io::ErrorKind::AddrInUse => {
-            tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?
-        }
-        Err(error) => return Err(error.into()),
-    };
+    let listener =
+        match tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, preferred)).await {
+            Ok(listener) => listener,
+            Err(error) if preferred != 0 && error.kind() == std::io::ErrorKind::AddrInUse => {
+                tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?
+            }
+            Err(error) => return Err(error.into()),
+        };
     atomic_json(&path, &listener.local_addr()?.port())?;
     Ok(listener)
 }
@@ -4588,15 +4605,22 @@ pub async fn bind_native_mcp(project: &Path) -> Result<tokio::net::TcpListener> 
     Ok(tokio::net::TcpListener::bind(address).await?)
 }
 
-pub async fn serve_native_mcp(listener: tokio::net::TcpListener, runtime: ProjectRuntime) -> Result<()> {
+pub async fn serve_native_mcp(
+    listener: tokio::net::TcpListener,
+    runtime: ProjectRuntime,
+) -> Result<()> {
     use rmcp::transport::streamable_http_server::{
-        StreamableHttpService, StreamableHttpServerConfig, session::local::LocalSessionManager,
+        StreamableHttpServerConfig, StreamableHttpService, session::local::LocalSessionManager,
     };
     let service: StreamableHttpService<crate::schematic_mcp::SchematicMcp, LocalSessionManager> =
-        StreamableHttpService::new(move || {
-            runtime.touch();
-            Ok(runtime.graph.clone())
-        }, Default::default(), StreamableHttpServerConfig::default());
+        StreamableHttpService::new(
+            move || {
+                runtime.touch();
+                Ok(runtime.graph.clone())
+            },
+            Default::default(),
+            StreamableHttpServerConfig::default(),
+        );
     axum::serve(listener, axum::Router::new().nest_service("/mcp", service)).await?;
     Ok(())
 }
@@ -4611,7 +4635,9 @@ const MCP_STARTUP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(
 pub async fn start_project_service(project: PathBuf, open_browser: bool) -> Result<()> {
     let project = canonical_project(&project)?;
     if !project.join("schematics").is_dir() {
-        return Err(Error::Message("project has no confined schematics directory".into()));
+        return Err(Error::Message(
+            "project has no confined schematics directory".into(),
+        ));
     }
     crate::update_codex_config(&project)?;
     let _ = DaemonOwnership::reclaim_stale(&project)?;
@@ -4620,11 +4646,22 @@ pub async fn start_project_service(project: PathBuf, open_browser: bool) -> Resu
         None => {
             let run = project.join(".ss/run");
             fs::create_dir_all(&run)?;
-            let mut stderr = OpenOptions::new().create(true).append(true).read(true).open(run.join("service-error.log"))?;
-            let stdout = OpenOptions::new().create(true).append(true).open(run.join("service.log"))?;
+            let mut stderr = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .read(true)
+                .open(run.join("service-error.log"))?;
+            let stdout = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(run.join("service.log"))?;
             let mut command = std::process::Command::new(std::env::current_exe()?);
-            command.args(["daemon", "--project"]).arg(&project)
-                .stdin(std::process::Stdio::null()).stdout(stdout).stderr(stderr.try_clone()?);
+            command
+                .args(["daemon", "--project"])
+                .arg(&project)
+                .stdin(std::process::Stdio::null())
+                .stdout(stdout)
+                .stderr(stderr.try_clone()?);
             #[cfg(unix)]
             {
                 use std::os::unix::process::CommandExt;
@@ -4637,7 +4674,8 @@ pub async fn start_project_service(project: PathBuf, open_browser: bool) -> Resu
     println!("Software Schematic project service: {}", discovery.http_url);
     println!("Native MCP: {}", native_mcp_url(&project)?);
     if open_browser {
-        open::that(&discovery.http_url).map_err(|e| Error::Message(format!("could not open browser: {e}")))?;
+        open::that(&discovery.http_url)
+            .map_err(|e| Error::Message(format!("could not open browser: {e}")))?;
     }
     Ok(())
 }
@@ -4669,9 +4707,10 @@ async fn wait_for_discovery(
         }
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
-    Err(Error::Message(
-        format!("project daemon did not become ready within {} seconds; inspect daemon startup diagnostics", MCP_STARTUP_TIMEOUT.as_secs()),
-    ))
+    Err(Error::Message(format!(
+        "project daemon did not become ready within {} seconds; inspect daemon startup diagnostics",
+        MCP_STARTUP_TIMEOUT.as_secs()
+    )))
 }
 
 async fn connect_project_mcp(project: &Path) -> Result<tokio::net::TcpStream> {
@@ -4714,9 +4753,17 @@ async fn connect_project_mcp(project: &Path) -> Result<tokio::net::TcpStream> {
 pub async fn serve_mcp_proxy(project: PathBuf) -> Result<()> {
     let project = canonical_project(&project)?;
     if !project.join("schematics").is_dir() {
-        return Err(Error::Message("project has no confined schematics directory".into()));
+        return Err(Error::Message(
+            "project has no confined schematics directory".into(),
+        ));
     }
-    eprintln!("Software Schematic MCP proxy project={}", project.file_name().and_then(|v| v.to_str()).unwrap_or("project"));
+    eprintln!(
+        "Software Schematic MCP proxy project={}",
+        project
+            .file_name()
+            .and_then(|v| v.to_str())
+            .unwrap_or("project")
+    );
     relay_mcp(&project, tokio::io::stdin(), tokio::io::stdout()).await
 }
 
@@ -4727,14 +4774,21 @@ async fn resume_mcp(project: &Path, initialize: Option<&str>) -> Result<McpSocke
     if let Some(initialize) = initialize {
         socket.get_mut().write_all(initialize.as_bytes()).await?;
         let mut reply = String::new();
-        tokio::time::timeout(std::time::Duration::from_secs(30), socket.read_line(&mut reply))
-            .await.map_err(|_| Error::Message("MCP reconnect initialization timed out".into()))??;
+        tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            socket.read_line(&mut reply),
+        )
+        .await
+        .map_err(|_| Error::Message("MCP reconnect initialization timed out".into()))??;
         let reply: serde_json::Value = serde_json::from_str(&reply)
             .map_err(|e| Error::Message(format!("MCP reconnect initialization: {e}")))?;
         if reply.get("result").is_none() {
             return Err(Error::Message("MCP reconnect initialization failed".into()));
         }
-        socket.get_mut().write_all(b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n").await?;
+        socket
+            .get_mut()
+            .write_all(b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n")
+            .await?;
     }
     Ok(socket.lines())
 }
@@ -4983,25 +5037,45 @@ mod tests {
     #[tokio::test]
     async fn active_early_goals_keep_continuous_runtime_alive_until_paused() {
         let directory = fixture();
-        let runtime = ProjectRuntime::load(directory.path(), LoadOptions::deterministic_test()).unwrap();
+        let runtime =
+            ProjectRuntime::load(directory.path(), LoadOptions::deterministic_test()).unwrap();
         assert!(!runtime.continuous_build_requested().await);
-        let opened = runtime.live_command(crate::live_sessions::Command::Open { chat_id: "early".into(), name: "Future design".into(), goal: "Build the future documented feature".into() }).await.unwrap();
+        let opened = runtime
+            .live_command(crate::live_sessions::Command::Open {
+                chat_id: "early".into(),
+                name: "Future design".into(),
+                goal: "Build the future documented feature".into(),
+            })
+            .await
+            .unwrap();
         assert!(runtime.continuous_build_requested().await);
-        runtime.live_command(crate::live_sessions::Command::Execute { session_id: opened["sessionId"].as_str().unwrap().into(), running: false, task_id: None, scope_ref: None }).await.unwrap();
+        runtime
+            .live_command(crate::live_sessions::Command::Execute {
+                session_id: opened["sessionId"].as_str().unwrap().into(),
+                running: false,
+                task_id: None,
+                scope_ref: None,
+            })
+            .await
+            .unwrap();
         assert!(!runtime.continuous_build_requested().await);
     }
 
     #[tokio::test]
     async fn proxy_waits_for_cold_start_beyond_old_five_second_limit() {
         let directory = fixture();
-        let runtime = ProjectRuntime::load(directory.path(), LoadOptions::deterministic_test()).unwrap();
+        let runtime =
+            ProjectRuntime::load(directory.path(), LoadOptions::deterministic_test()).unwrap();
         let discovery = runtime.discovery("http://127.0.0.1:12345".into(), 12346);
         let project = directory.path().to_path_buf();
         let publisher = tokio::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_secs(6)).await;
             DaemonOwnership::acquire(&project, &discovery).unwrap()
         });
-        let mut child = std::process::Command::new("sleep").arg("15").spawn().unwrap();
+        let mut child = std::process::Command::new("sleep")
+            .arg("15")
+            .spawn()
+            .unwrap();
         let mut stderr = tempfile::tempfile().unwrap();
         let result = wait_for_discovery(directory.path(), &mut child, &mut stderr).await;
         let _ = child.kill();
@@ -5013,9 +5087,13 @@ mod tests {
     #[tokio::test]
     async fn mcp_bridge_reconnects_without_replaying_interrupted_mutation() {
         let directory = fixture();
-        let runtime = ProjectRuntime::load(directory.path(), LoadOptions::deterministic_test()).unwrap();
+        let runtime =
+            ProjectRuntime::load(directory.path(), LoadOptions::deterministic_test()).unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let discovery = runtime.discovery("http://127.0.0.1:1".into(), listener.local_addr().unwrap().port());
+        let discovery = runtime.discovery(
+            "http://127.0.0.1:1".into(),
+            listener.local_addr().unwrap().port(),
+        );
         let _ownership = DaemonOwnership::acquire(directory.path(), &discovery).unwrap();
         let daemon = tokio::spawn(async move {
             for attempt in 0..2 {
@@ -5025,7 +5103,11 @@ mod tests {
                 socket.read_line(&mut line).await.unwrap();
                 let init: serde_json::Value = serde_json::from_str(&line).unwrap();
                 assert_eq!(init["method"], "initialize");
-                socket.get_mut().write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n").await.unwrap();
+                socket
+                    .get_mut()
+                    .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n")
+                    .await
+                    .unwrap();
                 line.clear();
                 socket.read_line(&mut line).await.unwrap();
                 assert!(line.contains("notifications/initialized"));
@@ -5037,7 +5119,13 @@ mod tests {
                     // The write may have committed; lose the response.
                 } else {
                     assert_eq!(call["id"], 3, "must not replay mutation 2");
-                    socket.get_mut().write_all(b"{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"reconnected\":true}}\n").await.unwrap();
+                    socket
+                        .get_mut()
+                        .write_all(
+                            b"{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"reconnected\":true}}\n",
+                        )
+                        .await
+                        .unwrap();
                 }
             }
         });
@@ -5046,7 +5134,10 @@ mod tests {
         let project = directory.path().to_path_buf();
         let bridge = tokio::spawn(async move { relay_mcp(&project, input, output).await });
         let mut host = BufReader::new(host);
-        host.get_mut().write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n").await.unwrap();
+        host.get_mut()
+            .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n")
+            .await
+            .unwrap();
         let mut reply = String::new();
         host.read_line(&mut reply).await.unwrap();
         assert!(reply.contains("result"));
@@ -5055,7 +5146,10 @@ mod tests {
         host.read_line(&mut reply).await.unwrap();
         assert!(reply.contains("interrupted"));
         assert!(reply.contains("may have been saved"));
-        host.get_mut().write_all(b"{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\"}\n").await.unwrap();
+        host.get_mut()
+            .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\"}\n")
+            .await
+            .unwrap();
         reply.clear();
         host.read_line(&mut reply).await.unwrap();
         assert!(reply.contains("reconnected"), "{reply}");
@@ -5075,13 +5169,17 @@ mod tests {
         let replacement = bind_project_mcp(directory.path()).await.unwrap();
         let replacement_port = replacement.local_addr().unwrap().port();
         assert_ne!(replacement_port, port);
-        assert_eq!(read_json::<u16>(&directory.path().join(".ss/run/mcp-port.json")).unwrap(), Some(replacement_port));
+        assert_eq!(
+            read_json::<u16>(&directory.path().join(".ss/run/mcp-port.json")).unwrap(),
+            Some(replacement_port)
+        );
     }
 
     #[test]
     fn attached_mcp_prevents_idle_shutdown_and_disconnect_resets_timer() {
         let directory = fixture();
-        let runtime = ProjectRuntime::load(directory.path(), LoadOptions::deterministic_test()).unwrap();
+        let runtime =
+            ProjectRuntime::load(directory.path(), LoadOptions::deterministic_test()).unwrap();
         runtime.last_activity.store(0, Ordering::Relaxed);
         runtime.mcp_connections.fetch_add(1, Ordering::Relaxed);
         let connection = McpConnection(runtime.clone());
@@ -5094,23 +5192,41 @@ mod tests {
     #[tokio::test]
     async fn native_http_mcp_serves_independent_clients_without_a_bridge() {
         let directory = fixture();
-        let runtime = ProjectRuntime::load(directory.path(), LoadOptions::deterministic_test()).unwrap();
-        runtime.graph.attach_workflow(Arc::new(runtime.clone())).await;
+        let runtime =
+            ProjectRuntime::load(directory.path(), LoadOptions::deterministic_test()).unwrap();
+        runtime
+            .graph
+            .attach_workflow(Arc::new(runtime.clone()))
+            .await;
         let url = native_mcp_url(directory.path()).unwrap();
         let listener = bind_native_mcp(directory.path()).await.unwrap();
         let server = tokio::spawn(serve_native_mcp(listener, runtime));
-        let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(10)).build().unwrap();
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(10))
+            .build()
+            .unwrap();
         for tool in ["get_project_model", "get_live_sessions"] {
             let response = client.post(&url).header("Accept", "application/json, text/event-stream")
                 .json(&serde_json::json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"native-test","version":"1"}}}))
                 .send().await.unwrap();
             assert!(response.status().is_success());
-            let session = response.headers().get("mcp-session-id").unwrap().to_str().unwrap().to_owned();
+            let session = response
+                .headers()
+                .get("mcp-session-id")
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .to_owned();
             assert!(response.text().await.unwrap().contains("serverInfo"));
-            let notification = client.post(&url).header("Accept", "application/json, text/event-stream")
-                .header("mcp-session-id", &session).header("MCP-Protocol-Version", "2025-03-26")
+            let notification = client
+                .post(&url)
+                .header("Accept", "application/json, text/event-stream")
+                .header("mcp-session-id", &session)
+                .header("MCP-Protocol-Version", "2025-03-26")
                 .json(&serde_json::json!({"jsonrpc":"2.0","method":"notifications/initialized"}))
-                .send().await.unwrap();
+                .send()
+                .await
+                .unwrap();
             assert!(notification.status().is_success());
             let response = client.post(&url).header("Accept", "application/json, text/event-stream")
                 .header("mcp-session-id", &session).header("MCP-Protocol-Version", "2025-03-26")
@@ -5130,7 +5246,8 @@ mod tests {
     #[tokio::test]
     async fn private_mcp_initializes_without_authentication() {
         let directory = fixture();
-        let runtime = ProjectRuntime::load(directory.path(), LoadOptions::deterministic_test()).unwrap();
+        let runtime =
+            ProjectRuntime::load(directory.path(), LoadOptions::deterministic_test()).unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let server = tokio::spawn(serve_private_mcp(listener, runtime));
@@ -5138,7 +5255,13 @@ mod tests {
         let mut stream = BufReader::new(stream);
         stream.get_mut().write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"clientInfo\":{\"name\":\"test\",\"version\":\"1\"}}}\n").await.unwrap();
         let mut reply = String::new();
-        tokio::time::timeout(std::time::Duration::from_secs(2), stream.read_line(&mut reply)).await.unwrap().unwrap();
+        tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            stream.read_line(&mut reply),
+        )
+        .await
+        .unwrap()
+        .unwrap();
         let reply: serde_json::Value = serde_json::from_str(&reply).unwrap();
         assert_eq!(reply["id"], 1);
         assert!(reply.get("result").is_some(), "{reply}");
@@ -8490,10 +8613,17 @@ mod tests {
             .layer(Extension(runtime.clone()));
         // Bare local URLs work without any credential or launch query string.
         for path in ["/api/runtime/health", "/api/runtime/live-sessions"] {
-            let response = router.clone().oneshot(Request::builder().uri(path).body(Body::empty()).unwrap()).await.unwrap();
+            let response = router
+                .clone()
+                .oneshot(Request::builder().uri(path).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
             assert_eq!(response.status(), StatusCode::OK, "{path}");
         }
-        let auth = format!("projectId={}&generation={}", runtime.project_id, runtime.generation);
+        let auth = format!(
+            "projectId={}&generation={}",
+            runtime.project_id, runtime.generation
+        );
         let state = runtime.live_state().await.unwrap();
         let target = state
             .nodes

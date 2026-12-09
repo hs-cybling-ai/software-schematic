@@ -7,7 +7,7 @@ use crate::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     fs,
     io::Read,
     path::{Path, PathBuf},
@@ -73,7 +73,6 @@ impl WorkerOutput {
 pub struct NativeBuilders {
     jobs: BTreeMap<String, Vec<Job>>,
     seen: BTreeMap<String, u64>,
-    failed: BTreeSet<String>,
 }
 pub struct LaunchState {
     pub session_id: String,
@@ -328,32 +327,91 @@ fn recover_completed_receipts(project: &Path, store: &mut Store) -> Result<()> {
         if fs::metadata(&result_path).map_or(true, |metadata| metadata.len() == 0) {
             continue;
         }
-        let bytes = fs::read(&result_path)?;
-        let value: Value = serde_json::from_slice(&bytes)
-            .map_err(|e| crate::Error::Message(format!("Native worker result: {e}")))?;
-        let value = value.get("structured_output").unwrap_or(&value).clone();
-        let result: NativeResult = serde_json::from_value(value)
-            .map_err(|e| crate::Error::Message(format!("Native worker result: {e}")))?;
-        let node = task
-            .node_ref
-            .as_ref()
-            .and_then(|id| store.state.nodes.get(id))
-            .cloned();
-        let context = json!({"task":task,"node":node});
-        apply_result(store, &session_id, &task.id, &attempt.id, &context, result)?;
+        // A stale or malformed receipt must not abort every session's tick.
+        // Retire the failed claim once, retaining its evidence and diagnostics.
+        let recovered = (|| -> Result<()> {
+            let bytes = fs::read(&result_path)?;
+            let value: Value = serde_json::from_slice(&bytes)
+                .map_err(|e| crate::Error::Message(format!("Native worker result: {e}")))?;
+            let value = value.get("structured_output").unwrap_or(&value).clone();
+            let result: NativeResult = serde_json::from_value(value)
+                .map_err(|e| crate::Error::Message(format!("Native worker result: {e}")))?;
+            let node = task
+                .node_ref
+                .as_ref()
+                .and_then(|id| store.state.nodes.get(id))
+                .cloned();
+            let context = json!({"task":task,"node":node});
+            apply_result(store, &session_id, &task.id, &attempt.id, &context, result)
+        })();
+        if let Err(error) = recovered {
+            store.transaction(|state| {
+                let task = state
+                    .sessions
+                    .get_mut(&session_id)
+                    .unwrap()
+                    .tasks
+                    .get_mut(&task.id)
+                    .unwrap();
+                if let Some(mut attempt) = task.attempt.take() {
+                    attempt.revoked = true;
+                    attempt.stop_acknowledged = true;
+                    task.attempts.push(attempt);
+                }
+                task.state = TaskState::Blocked;
+                task.blocker = Some(format!("Native runner failure: receipt recovery: {error}"));
+                Ok(())
+            })?;
+        }
     }
     Ok(())
 }
 // Match Claim's persisted task/scope selectors before allocating a native
 // worker. An unrelated ready task must not create endless idle registrations
 // when the selected task is complete, blocked or outside the selected scope.
-fn native_selected_work_ready(state:&crate::live_sessions::LiveState,session:&crate::live_sessions::Session)->bool {
-    session.tasks.values().any(|task|task.state==TaskState::Pending && !task.needs_evaluation
-        && session.execution_task_id.as_ref().is_none_or(|id|task.id==*id)
-        && session.execution_scope_ref.as_ref().is_none_or(|scope|task.node_ref.as_ref()==Some(scope)
-            ||task.node_ref.as_ref().is_some_and(|node|state.scope_members.get(scope).is_some_and(|members|members.contains(node)))
-            ||task.system_refs.iter().any(|id|id==scope))
-        && task.depends_on.iter().all(|id|session.tasks.get(id).is_some_and(|dependency|dependency.state==TaskState::Complete)))
+fn native_selected_work_ready(
+    state: &crate::live_sessions::LiveState,
+    session: &crate::live_sessions::Session,
+) -> bool {
+    session.tasks.values().any(|task| {
+        task.state == TaskState::Pending
+            && !task.needs_evaluation
+            && session
+                .execution_task_id
+                .as_ref()
+                .is_none_or(|id| task.id == *id)
+            && session.execution_scope_ref.as_ref().is_none_or(|scope| {
+                task.node_ref.as_ref() == Some(scope)
+                    || task.node_ref.as_ref().is_some_and(|node| {
+                        state
+                            .scope_members
+                            .get(scope)
+                            .is_some_and(|members| members.contains(node))
+                    })
+                    || task.system_refs.iter().any(|id| id == scope)
+            })
+            && task.depends_on.iter().all(|id| {
+                session
+                    .tasks
+                    .get(id)
+                    .is_some_and(|dependency| dependency.state == TaskState::Complete)
+            })
+    })
+}
+
+fn native_dispatch_ready(
+    state: &crate::live_sessions::LiveState,
+    session: &crate::live_sessions::Session,
+) -> bool {
+    session.execution_request > 0
+        && !session.paused
+        && session.has_active_goals()
+        && !session
+            .tasks
+            .values()
+            .filter_map(|task| task.attempt.as_ref())
+            .any(|attempt| !attempt.worker_id.starts_with("ssw-native-"))
+        && native_selected_work_ready(state, session)
 }
 
 impl NativeBuilders {
@@ -370,7 +428,6 @@ impl NativeBuilders {
             let id = &session.id;
             let new_request = self.seen.get(id) != Some(&session.execution_request);
             if new_request {
-                self.failed.remove(id);
                 // Retry infrastructure failures only after an explicit execution
                 // request, preserving task identity, past attempts and evidence.
                 // Domain/design questions must remain blocked until answered.
@@ -423,7 +480,6 @@ impl NativeBuilders {
                         );
                         stop(&mut job);
                         block(store, id, &job, &message)?;
-                        self.failed.insert(id.clone());
                         diagnostic = Some(message);
                         failed.push(job.worker_id);
                         continue;
@@ -495,7 +551,6 @@ impl NativeBuilders {
                             )))
                         };
                         if let Err(error) = result {
-                            self.failed.insert(id.clone());
                             let message = format!(
                                 "{error}; inspect .ss/run/build-workers and the focused task"
                             );
@@ -505,7 +560,6 @@ impl NativeBuilders {
                         }
                     }
                     Err(error) => {
-                        self.failed.insert(id.clone());
                         let message = format!("Native worker status unavailable: {error}");
                         block(store, id, &job, &message)?;
                         diagnostic = Some(message);
@@ -513,18 +567,9 @@ impl NativeBuilders {
                     }
                 }
             }
-            let host_workers = store.state.sessions[id]
-                .tasks
-                .values()
-                .filter_map(|t| t.attempt.as_ref())
-                .any(|a| !a.worker_id.starts_with("ssw-native-"));
-            if session.execution_request > 0
-                && !session.paused
-                && session.has_active_goals()
-                && !host_workers
-                && !self.failed.contains(id)
-                && !cfg!(test)
-            {
+            // A failed worker blocks its own task. Keep filling free capacity
+            // with independent work; Claim enforces task dependencies.
+            if native_dispatch_ready(&store.state, &store.state.sessions[id]) && !cfg!(test) {
                 if let Some(provider) = provider.filter(|p| matches!(*p, "codex" | "claude")) {
                     let limit = std::thread::available_parallelism()
                         .map_or(4, |n| n.get())
@@ -546,7 +591,8 @@ impl NativeBuilders {
                         .iter()
                         .filter(|job| job.phase != "awaiting-evaluation")
                         .count()
-                        < limit && dispatched < 1
+                        < limit
+                        && dispatched < 1
                     {
                         let current = &store.state.sessions[id];
                         if !native_selected_work_ready(&store.state, current) {
@@ -623,7 +669,6 @@ impl NativeBuilders {
                                         Some(format!("Cannot start native {provider}: {error}"));
                                     Ok(())
                                 })?;
-                                self.failed.insert(id.clone());
                                 diagnostic = Some(format!(
                                     "Cannot start native {provider}: {error}; use the connected controller's native background agents"
                                 ));
@@ -683,33 +728,87 @@ mod tests {
 
     #[test]
     fn native_readiness_matches_claim_focus_before_worker_registration() {
-        let dir=tempfile::tempdir().unwrap();
-        let mut store=Store::open(dir.path(),"native-focus").unwrap();
-        let opened=store.command(Action::Open{chat_id:"chat".into(),name:"Focused build".into(),goal:"Run selected work".into()}).unwrap();
-        let session=opened["sessionId"].as_str().unwrap().to_string();
-        let mut ids=vec![];
-        for name in ["selected","unrelated"] {
-            let added=store.command(Action::AddGoalTask{session_id:session.clone(),scope_of_change:name.into(),description:name.into(),system_refs:vec![],depends_on:vec![]}).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(dir.path(), "native-focus").unwrap();
+        let opened = store
+            .command(Action::Open {
+                chat_id: "chat".into(),
+                name: "Focused build".into(),
+                goal: "Run selected work".into(),
+            })
+            .unwrap();
+        let session = opened["sessionId"].as_str().unwrap().to_string();
+        let mut ids = vec![];
+        for name in ["selected", "unrelated"] {
+            let added = store
+                .command(Action::AddGoalTask {
+                    session_id: session.clone(),
+                    scope_of_change: name.into(),
+                    description: name.into(),
+                    system_refs: vec![],
+                    depends_on: vec![],
+                })
+                .unwrap();
             ids.push(added["taskId"].as_str().unwrap().to_string());
         }
-        store.command(Action::RegisterWorker{worker_id:"ssw-native-parity".into(),provider:"codex".into(),capacity:1,remote:false}).unwrap();
-        for status in [TaskState::Complete,TaskState::Blocked,TaskState::Cancelled] {
-            let current=store.state.sessions.get_mut(&session).unwrap();
-            current.execution_task_id=Some(ids[0].clone());
-            current.tasks.get_mut(&ids[0]).unwrap().state=status;
-            assert!(!native_selected_work_ready(&store.state,&store.state.sessions[&session]));
-            let claim=store.command(Action::Claim{session_id:session.clone(),worker_id:"ssw-native-parity".into(),task_id:None,scope_ref:None}).unwrap();
-            assert_eq!(claim["waiting"],"selected work cannot run");
-            assert_eq!(store.state.workers.len(),1,"idle polling must not grow worker history");
+        store
+            .command(Action::RegisterWorker {
+                worker_id: "ssw-native-parity".into(),
+                provider: "codex".into(),
+                capacity: 1,
+                remote: false,
+            })
+            .unwrap();
+        for status in [
+            TaskState::Complete,
+            TaskState::Blocked,
+            TaskState::Cancelled,
+        ] {
+            let current = store.state.sessions.get_mut(&session).unwrap();
+            current.execution_task_id = Some(ids[0].clone());
+            current.tasks.get_mut(&ids[0]).unwrap().state = status;
+            assert!(!native_selected_work_ready(
+                &store.state,
+                &store.state.sessions[&session]
+            ));
+            let claim = store
+                .command(Action::Claim {
+                    session_id: session.clone(),
+                    worker_id: "ssw-native-parity".into(),
+                    task_id: None,
+                    scope_ref: None,
+                })
+                .unwrap();
+            assert_eq!(claim["waiting"], "selected work cannot run");
+            assert_eq!(
+                store.state.workers.len(),
+                1,
+                "idle polling must not grow worker history"
+            );
         }
-        let current=store.state.sessions.get_mut(&session).unwrap();
-        current.execution_task_id=None;current.execution_scope_ref=Some("other-pool".into());
-        assert!(!native_selected_work_ready(&store.state,&store.state.sessions[&session]));
-        let current=store.state.sessions.get_mut(&session).unwrap();
-        current.execution_scope_ref=None;current.execution_task_id=Some(ids[1].clone());
-        assert!(native_selected_work_ready(&store.state,&store.state.sessions[&session]));
-        let claim=store.command(Action::Claim{session_id:session,worker_id:"ssw-native-parity".into(),task_id:None,scope_ref:None}).unwrap();
-        assert_eq!(claim["task"]["id"],ids[1]);
+        let current = store.state.sessions.get_mut(&session).unwrap();
+        current.execution_task_id = None;
+        current.execution_scope_ref = Some("other-pool".into());
+        assert!(!native_selected_work_ready(
+            &store.state,
+            &store.state.sessions[&session]
+        ));
+        let current = store.state.sessions.get_mut(&session).unwrap();
+        current.execution_scope_ref = None;
+        current.execution_task_id = Some(ids[1].clone());
+        assert!(native_selected_work_ready(
+            &store.state,
+            &store.state.sessions[&session]
+        ));
+        let claim = store
+            .command(Action::Claim {
+                session_id: session,
+                worker_id: "ssw-native-parity".into(),
+                task_id: None,
+                scope_ref: None,
+            })
+            .unwrap();
+        assert_eq!(claim["task"]["id"], ids[1]);
     }
 
     use super::*;
@@ -858,11 +957,9 @@ mod tests {
                 Ok(())
             })
             .unwrap();
-        manager.failed.insert(sid.clone());
         manager
             .sync(root.path(), Some("codex"), &mut store)
             .unwrap();
-        assert!(manager.failed.contains(&sid));
         assert_eq!(
             store.state.sessions[&sid].tasks[&ids[0]].state,
             TaskState::Blocked
@@ -878,11 +975,105 @@ mod tests {
         manager
             .sync(root.path(), Some("codex"), &mut store)
             .unwrap();
-        assert!(!manager.failed.contains(&sid));
         assert_eq!(
             store.state.sessions[&sid].tasks[&ids[0]].state,
             TaskState::Pending
         );
+    }
+
+    #[test]
+    fn runner_failure_blocks_dependents_but_keeps_independent_evaluations_dispatchable() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = Store::open(root.path(), "failure-isolation").unwrap();
+        let sid = store
+            .command(Action::Open {
+                chat_id: "chat".into(),
+                name: "Build".into(),
+                goal: "Evaluate published work".into(),
+            })
+            .unwrap()["sessionId"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let mut ids: Vec<String> = vec![];
+        for name in ["failed evaluation", "dependent", "independent evaluation"] {
+            let dependencies = if name == "dependent" {
+                vec![ids[0].clone()]
+            } else {
+                vec![]
+            };
+            let id = store
+                .command(Action::AddGoalTask {
+                    session_id: sid.clone(),
+                    scope_of_change: name.into(),
+                    description: name.into(),
+                    system_refs: vec![],
+                    depends_on: dependencies,
+                })
+                .unwrap()["taskId"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            ids.push(id);
+        }
+        store
+            .command(Action::Execute {
+                session_id: sid.clone(),
+                running: true,
+                task_id: None,
+                scope_ref: None,
+            })
+            .unwrap();
+        let mut manager = NativeBuilders::default();
+        manager
+            .sync(root.path(), Some("codex"), &mut store)
+            .unwrap();
+        store
+            .transaction(|state| {
+                let tasks = &mut state.sessions.get_mut(&sid).unwrap().tasks;
+                tasks.get_mut(&ids[0]).unwrap().state = TaskState::Blocked;
+                tasks.get_mut(&ids[0]).unwrap().blocker =
+                    Some("Native runner failure: simulated".into());
+                tasks.get_mut(&ids[2]).unwrap().purpose = "evaluate".into();
+                Ok(())
+            })
+            .unwrap();
+        manager
+            .sync(root.path(), Some("codex"), &mut store)
+            .unwrap();
+        assert!(native_dispatch_ready(
+            &store.state,
+            &store.state.sessions[&sid]
+        ));
+        store
+            .command(Action::RegisterWorker {
+                worker_id: "ssw-native-independent".into(),
+                provider: "codex".into(),
+                capacity: 1,
+                remote: false,
+            })
+            .unwrap();
+        let claim = store
+            .command(Action::Claim {
+                session_id: sid.clone(),
+                worker_id: "ssw-native-independent".into(),
+                task_id: None,
+                scope_ref: None,
+            })
+            .unwrap();
+        assert_eq!(claim["task"]["id"], ids[2]);
+        assert_eq!(
+            store.state.sessions[&sid].tasks[&ids[0]].state,
+            TaskState::Blocked
+        );
+        assert_eq!(
+            store.state.sessions[&sid].tasks[&ids[1]].state,
+            TaskState::Pending
+        );
+        assert!(!native_selected_work_ready(
+            &store.state,
+            &store.state.sessions[&sid]
+        ));
     }
 
     #[test]
@@ -979,6 +1170,97 @@ mod tests {
     }
 
     #[test]
+    fn malformed_recovered_receipt_does_not_stop_other_work_or_repeat() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = Store::open(root.path(), "bad-receipt").unwrap();
+        let sid = store
+            .command(Action::Open {
+                chat_id: "chat".into(),
+                name: "Build".into(),
+                goal: "Build independent tasks".into(),
+            })
+            .unwrap()["sessionId"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let mut ids = vec![];
+        for name in ["bad receipt", "independent"] {
+            ids.push(
+                store
+                    .command(Action::AddGoalTask {
+                        session_id: sid.clone(),
+                        scope_of_change: name.into(),
+                        description: name.into(),
+                        system_refs: vec![],
+                        depends_on: vec![],
+                    })
+                    .unwrap()["taskId"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned(),
+            );
+        }
+        store
+            .command(Action::Execute {
+                session_id: sid.clone(),
+                running: true,
+                task_id: None,
+                scope_ref: None,
+            })
+            .unwrap();
+        let mut manager = NativeBuilders::default();
+        manager.sync(root.path(), None, &mut store).unwrap();
+        let worker = "ssw-native-bad-receipt";
+        store
+            .command(Action::RegisterWorker {
+                worker_id: worker.into(),
+                provider: "codex".into(),
+                capacity: 1,
+                remote: false,
+            })
+            .unwrap();
+        let claim = store
+            .command(Action::Claim {
+                session_id: sid.clone(),
+                worker_id: worker.into(),
+                task_id: Some(ids[0].clone()),
+                scope_ref: None,
+            })
+            .unwrap();
+        store
+            .command(Action::Activity {
+                session_id: sid.clone(),
+                task_id: ids[0].clone(),
+                attempt_id: claim["task"]["attempt"]["id"].as_str().unwrap().into(),
+                phase: "evaluating".into(),
+                message: "Evaluating".into(),
+            })
+            .unwrap();
+        let directory = root.path().join(".ss/run/build-workers");
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(directory.join(format!("{worker}.result.json")), "{invalid").unwrap();
+        for _ in 0..2 {
+            manager
+                .sync(root.path(), Some("codex"), &mut store)
+                .unwrap();
+            let failed = &store.state.sessions[&sid].tasks[&ids[0]];
+            assert_eq!(failed.state, TaskState::Blocked);
+            assert_eq!(failed.attempts.len(), 1);
+            assert!(
+                failed
+                    .blocker
+                    .as_ref()
+                    .unwrap()
+                    .contains("receipt recovery")
+            );
+            assert!(native_dispatch_ready(
+                &store.state,
+                &store.state.sessions[&sid]
+            ));
+        }
+    }
+
+    #[test]
     #[ignore = "read-only audit of explicitly supplied live and backup workflow snapshots"]
     fn preserved_workflow_tasks_and_evidence_survive_runner_update() {
         let before = crate::workflow_graph::load_live(Path::new(
@@ -995,10 +1277,17 @@ mod tests {
         for (sid, session) in &before.sessions {
             let current = &after.sessions[sid];
             for goal in &session.goals {
-                assert!(current.goals.iter().any(|g| g.id == goal.id), "lost goal {}", goal.id);
+                assert!(
+                    current.goals.iter().any(|g| g.id == goal.id),
+                    "lost goal {}",
+                    goal.id
+                );
             }
             for question in session.questions.keys() {
-                assert!(current.questions.contains_key(question), "lost question {question}");
+                assert!(
+                    current.questions.contains_key(question),
+                    "lost question {question}"
+                );
             }
             let mut evidence = 0;
             for (tid, task) in &session.tasks {

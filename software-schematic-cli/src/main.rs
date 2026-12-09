@@ -98,7 +98,10 @@ async fn main() -> Result<()> {
             );
             println!("Run ./ssw (macOS) or ssw.cmd (Windows) to open it.");
         }
-        Command::Serve { project, no_open } => software_schematic_cli::project_runtime::start_project_service(project, !no_open).await?,
+        Command::Serve { project, no_open } => {
+            software_schematic_cli::project_runtime::start_project_service(project, !no_open)
+                .await?
+        }
         Command::Auth { project, command } => match command {
             AuthCommand::Login { provider } => assistant_auth_login(project, provider.as_deref())?,
             AuthCommand::Status => assistant_auth_status(project)?,

@@ -17,9 +17,21 @@ fn ssw_starts_one_detached_project_service_for_all_threads() {
     let second = Command::new(&wrapper).arg("--no-open").output().unwrap();
     let second_discovery = fs::read(layout.tool.join("run/daemon.json"));
     let stopped = Command::new(&wrapper).arg("stop").output().unwrap();
-    assert!(first.status.success(), "{}", String::from_utf8_lossy(&first.stderr));
-    assert!(second.status.success(), "{}", String::from_utf8_lossy(&second.stderr));
-    assert!(stopped.status.success(), "{}", String::from_utf8_lossy(&stopped.stderr));
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    assert!(
+        second.status.success(),
+        "{}",
+        String::from_utf8_lossy(&second.stderr)
+    );
+    assert!(
+        stopped.status.success(),
+        "{}",
+        String::from_utf8_lossy(&stopped.stderr)
+    );
     // The launcher returned while its child remained discoverable; the second
     // launch reuses exactly the same process and generation.
     assert_eq!(first_discovery.unwrap(), second_discovery.unwrap());

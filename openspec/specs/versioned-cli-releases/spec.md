@@ -70,3 +70,10 @@ The repository SHALL document version selection, Cargo version update, canonical
 #### Scenario: Maintainer prepares a release
 - **WHEN** a maintainer follows the documented procedure from a clean checkout
 - **THEN** the tag, package version, verification evidence, artifacts, and GitHub Release remain consistent and auditable
+
+### Requirement: Source verification permits maintained artifacts
+Canonical source verification SHALL accept the checked-in `artifacts/` directory for design previews and local release evidence while continuing to reject unknown top-level source paths. This allowance SHALL NOT change the release archive contents.
+
+#### Scenario: Verify a checkout containing design previews
+- **WHEN** release verification runs in the working checkout or its clean source export with checked-in files under `artifacts/`
+- **THEN** the source allowlist accepts that directory and all remaining verification and package-content checks still run

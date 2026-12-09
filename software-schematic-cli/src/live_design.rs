@@ -308,24 +308,53 @@ fn process_id(xml: &str, id: &str) -> Result<String> {
     }
 }
 fn sequence_process(xml: &str, id: &str) -> Result<String> {
-    let list=tags(xml)?;let element=find(&list,id)?;let kind=element.name.rsplit(':').next().unwrap_or("");
-    if !(kind.ends_with("Task") || kind=="task" || kind.ends_with("Event") || kind.ends_with("Gateway") || matches!(kind,"callActivity"|"subProcess")) {
+    let list = tags(xml)?;
+    let element = find(&list, id)?;
+    let kind = element.name.rsplit(':').next().unwrap_or("");
+    if !(kind.ends_with("Task")
+        || kind == "task"
+        || kind.ends_with("Event")
+        || kind.ends_with("Gateway")
+        || matches!(kind, "callActivity" | "subProcess"))
+    {
         return Err(error("sequence endpoints must be flow nodes"));
     }
-    process_id(xml,id)
+    process_id(xml, id)
 }
 fn message_pool(xml: &str, id: &str) -> Result<String> {
-    let list=tags(xml)?;let element=find(&list,id)?;
-    if element.name.rsplit(':').next()==Some("participant") {return Ok(id.into());}
-    let kind=element.name.rsplit(':').next().unwrap_or("");
-    if !(kind.ends_with("Task") || kind=="task" || kind.ends_with("Event") || matches!(kind,"callActivity"|"subProcess")) {
-        return Err(error("message endpoints must be activities, events or pools"));
+    let list = tags(xml)?;
+    let element = find(&list, id)?;
+    if element.name.rsplit(':').next() == Some("participant") {
+        return Ok(id.into());
+    }
+    let kind = element.name.rsplit(':').next().unwrap_or("");
+    if !(kind.ends_with("Task")
+        || kind == "task"
+        || kind.ends_with("Event")
+        || matches!(kind, "callActivity" | "subProcess"))
+    {
+        return Err(error(
+            "message endpoints must be activities, events or pools",
+        ));
     }
 
-    let process=process_id(xml,id)?;
-    let pools:Vec<_>=list.iter().filter(|t|t.name.rsplit(':').next()==Some("participant") && attribute(t,"processRef")==Some(process.as_str())).collect();
-    if pools.len()!=1 {return Err(error("message endpoint must belong to one unambiguous pool"));}
-    pools[0].id.clone().ok_or_else(||error("message endpoint pool has no ID"))
+    let process = process_id(xml, id)?;
+    let pools: Vec<_> = list
+        .iter()
+        .filter(|t| {
+            t.name.rsplit(':').next() == Some("participant")
+                && attribute(t, "processRef") == Some(process.as_str())
+        })
+        .collect();
+    if pools.len() != 1 {
+        return Err(error(
+            "message endpoint must belong to one unambiguous pool",
+        ));
+    }
+    pools[0]
+        .id
+        .clone()
+        .ok_or_else(|| error("message endpoint pool has no ID"))
 }
 fn attr(name: &str, value: &str) -> (String, String) {
     (name.into(), value.into())
@@ -657,8 +686,15 @@ pub async fn edit(
     if request.changes.is_empty() || request.changes.len() > 64 {
         return Err(error("supply 1–64 focused design changes"));
     }
-    let layout_only = request.changes.iter().all(|c| matches!(c, DesignChange::ResetBpmnLayout { .. }));
-    let state = if layout_only { runtime.layout_state().await? } else { runtime.live_state().await? };
+    let layout_only = request
+        .changes
+        .iter()
+        .all(|c| matches!(c, DesignChange::ResetBpmnLayout { .. }));
+    let state = if layout_only {
+        runtime.layout_state().await?
+    } else {
+        runtime.live_state().await?
+    };
     let controller = state
         .sessions
         .get(&request.session_id)
@@ -763,16 +799,25 @@ pub async fn edit(
             DesignChange::AddBpmnTask { parent_ref, .. }
             | DesignChange::ConnectBpmn { parent_ref, .. } => node(&state, parent_ref)?,
         };
-        if n.diagram.ends_with(".bpmn") && matches!(&change,
-            DesignChange::RemoveNode { .. } | DesignChange::AddBpmnPool { .. }
-            | DesignChange::AddBpmnTask { .. } | DesignChange::ConnectBpmn { .. }) {
+        if n.diagram.ends_with(".bpmn")
+            && matches!(
+                &change,
+                DesignChange::RemoveNode { .. }
+                    | DesignChange::AddBpmnPool { .. }
+                    | DesignChange::AddBpmnTask { .. }
+                    | DesignChange::ConnectBpmn { .. }
+            )
+        {
             structural_diagrams.insert(n.diagram.clone());
         }
         if matches!(&change, DesignChange::RemoveNode { .. }) && n.diagram.ends_with(".bpmn") {
             // The removed node cannot be rebound after publication. Evaluate its
             // surviving diagram scope so connection/removal changes stay traceable.
-            let root=state.nodes.values().find(|node|node.input.diagram==n.diagram && node.input.element_type=="bpmn")
-                .ok_or_else(||error("BPMN diagram scope is unavailable"))?;
+            let root = state
+                .nodes
+                .values()
+                .find(|node| node.input.diagram == n.diagram && node.input.element_type == "bpmn")
+                .ok_or_else(|| error("BPMN diagram scope is unavailable"))?;
             affected_scopes.insert(root.input.id.clone());
         } else if !matches!(&change, DesignChange::ResetBpmnLayout { .. }) {
             affected_scopes.insert(n.id.clone());
@@ -806,9 +851,13 @@ pub async fn edit(
                 }
                 let xml = documents.get_mut(&n.diagram).unwrap();
                 *xml = if reflow {
-                    let input=xml.clone();
-                    tokio::task::spawn_blocking(move || layout::reflow(&input)).await.map_err(|e|error(&format!("BPMN layout worker failed: {e}")))??
-                } else { layout::reset(xml)? };
+                    let input = xml.clone();
+                    tokio::task::spawn_blocking(move || layout::reflow(&input))
+                        .await
+                        .map_err(|e| error(&format!("BPMN layout worker failed: {e}")))??
+                } else {
+                    layout::reset(xml)?
+                };
                 details.push(if reflow { "Reflow the process left to right, reduce long and crossing edges, and retain default sizes, behavior, Markdown and statuses" } else { "Restore default event/gateway sizes and automatic edge routes and docking; preserve behavior, documentation and implementation status" }.into());
             }
             DesignChange::AddBpmnElement { .. } | DesignChange::ConnectBpmnEdge { .. } => {
@@ -842,7 +891,9 @@ pub async fn edit(
                             "new flow would overwrite existing design; update that flow instead",
                         ));
                     }
-                    if path.ends_with(".bpmn") { structural_diagrams.insert(path.clone()); }
+                    if path.ends_with(".bpmn") {
+                        structural_diagrams.insert(path.clone());
+                    }
                     documents.insert(path, content);
                 }
                 details.push("Add this system's named flow to the business model".into());
@@ -1290,17 +1341,30 @@ pub async fn edit(
                 }
                 let xml = documents.get_mut(&n.diagram).unwrap();
                 let parent = if edge_type == "bpmn:messageFlow" {
-                    let source_pool=message_pool(xml,&source.source_id)?;
-                    let target_pool=message_pool(xml,&target.source_id)?;
-                    if source_pool==target_pool {return Err(error("message edges require different pools"));}
-                    let list=tags(xml)?;
-                    let source_tag=find(&list,&source_pool)?;let target_tag=find(&list,&target_pool)?;
-                    list.iter().find(|t|t.name.rsplit(':').next()==Some("collaboration") && t.start<source_tag.start && t.end>source_tag.end && t.start<target_tag.start && t.end>target_tag.end)
-                        .and_then(|t|t.id.clone()).ok_or_else(||error("message edge pools must share a collaboration"))?
+                    let source_pool = message_pool(xml, &source.source_id)?;
+                    let target_pool = message_pool(xml, &target.source_id)?;
+                    if source_pool == target_pool {
+                        return Err(error("message edges require different pools"));
+                    }
+                    let list = tags(xml)?;
+                    let source_tag = find(&list, &source_pool)?;
+                    let target_tag = find(&list, &target_pool)?;
+                    list.iter()
+                        .find(|t| {
+                            t.name.rsplit(':').next() == Some("collaboration")
+                                && t.start < source_tag.start
+                                && t.end > source_tag.end
+                                && t.start < target_tag.start
+                                && t.end > target_tag.end
+                        })
+                        .and_then(|t| t.id.clone())
+                        .ok_or_else(|| error("message edge pools must share a collaboration"))?
                 } else {
-                    let source_process=sequence_process(xml,&source.source_id)?;
-                    let target_process=sequence_process(xml,&target.source_id)?;
-                    if source_process!=target_process {return Err(error("sequence edges cannot cross pools"));}
+                    let source_process = sequence_process(xml, &source.source_id)?;
+                    let target_process = sequence_process(xml, &target.source_id)?;
+                    if source_process != target_process {
+                        return Err(error("sequence edges cannot cross pools"));
+                    }
                     source_process
                 };
                 if tags(xml)?.iter().any(|t| t.id.as_deref() == Some(&flow_id)) {
@@ -1378,10 +1442,11 @@ pub async fn edit(
     // Batch related additions/connections before invoking the engine once per diagram.
     // A failure here leaves every diagram, CMMN anchor and Markdown file untouched.
     for path in structural_diagrams {
-        let input=documents[&path].clone();
-        let laid_out=tokio::task::spawn_blocking(move || layout::reflow(&input)).await
-            .map_err(|e|error(&format!("BPMN layout worker failed: {e}")))??;
-        documents.insert(path,laid_out);
+        let input = documents[&path].clone();
+        let laid_out = tokio::task::spawn_blocking(move || layout::reflow(&input))
+            .await
+            .map_err(|e| error(&format!("BPMN layout worker failed: {e}")))??;
+        documents.insert(path, laid_out);
     }
     if !request.apply {
         let mut revisions = vec![];
@@ -1513,15 +1578,42 @@ mod tests {
         std::fs::create_dir_all(dir.path().join("schematics")).unwrap();
         std::fs::write(dir.path().join(".ss/project-id"), "goal-first").unwrap();
         std::fs::write(dir.path().join("schematics/main.cmmn"), r#"<cmmn:definitions xmlns:cmmn="http://www.omg.org/spec/CMMN/20151109/MODEL" xmlns:ssw="https://software-schematic.dev/schema/cmmn" id="Root" ssw:packageName="shop" ssw:lifecycleVersion="live-1"><cmmn:case id="Case"><cmmn:casePlanModel id="Model" name="Feature goals"/></cmmn:case></cmmn:definitions>"#).unwrap();
-        let runtime = crate::project_runtime::ProjectRuntime::load(dir.path(), LoadOptions::deterministic_test()).unwrap();
-        runtime.graph.attach_workflow(std::sync::Arc::new(runtime.clone())).await;
-        let opened = runtime.live_command(crate::live_sessions::Command::Open { chat_id: "early".into(), name: "Future feature".into(), goal: "Implement the configured-value operation".into() }).await.unwrap();
+        let runtime = crate::project_runtime::ProjectRuntime::load(
+            dir.path(),
+            LoadOptions::deterministic_test(),
+        )
+        .unwrap();
+        runtime
+            .graph
+            .attach_workflow(std::sync::Arc::new(runtime.clone()))
+            .await;
+        let opened = runtime
+            .live_command(crate::live_sessions::Command::Open {
+                chat_id: "early".into(),
+                name: "Future feature".into(),
+                goal: "Implement the configured-value operation".into(),
+            })
+            .await
+            .unwrap();
         let session_id = opened["sessionId"].as_str().unwrap().to_string();
-        runtime.live_command(crate::live_sessions::Command::AddGoal { session_id: session_id.clone(), goal: "Execute the documented core scenario".into() }).await.unwrap();
+        runtime
+            .live_command(crate::live_sessions::Command::AddGoal {
+                session_id: session_id.clone(),
+                goal: "Execute the documented core scenario".into(),
+            })
+            .await
+            .unwrap();
         let before = runtime.live_state().await.unwrap();
         assert!(before.sessions[&session_id].tasks.is_empty());
         assert!(before.sessions[&session_id].execution_request > 0);
-        let anchor = before.nodes.values().find(|n| n.input.source_id == "Model").unwrap().input.id.clone();
+        let anchor = before
+            .nodes
+            .values()
+            .find(|n| n.input.source_id == "Model")
+            .unwrap()
+            .input
+            .id
+            .clone();
         let changes = vec![DesignChange::CreateBpmnProcess {
             anchor_ref: anchor,
             qualified_name: "shop.ReadValue".into(),
@@ -1532,32 +1624,118 @@ mod tests {
                 NewStep { name: "Return configured value".into(), markdown: "Return the configured value unchanged; acceptance compares exact returned value.".into(), kind: "serviceTask".into() },
                 NewStep { name: "Value returned".into(), markdown: "The request completed with the configured value.".into(), kind: "endEvent".into() },
             ],
-            flows: vec![NewFlow { from: 0, to: 1, condition: "".into() }, NewFlow { from: 1, to: 2, condition: "".into() }],
+            flows: vec![NewFlow { from: 0, to: 1, condition: "".into() }, NewFlow { from: 1, to: 2, condition: "".into() }, NewFlow { from: 1, to: 1, condition: "retry".into() }],
         }];
-        let preview = edit(&runtime, DesignRequest { session_id: session_id.clone(), scope_changes: BTreeMap::new(), apply: false, expected_revisions: BTreeMap::new(), changes: changes.clone() }).await.unwrap();
-        assert!(runtime.live_state().await.unwrap().sessions[&session_id].tasks.is_empty());
-        let root_before=std::fs::read_to_string(dir.path().join("schematics/main.cmmn")).unwrap();
-        let mut invalid=changes.clone();
-        if let DesignChange::CreateBpmnProcess{flows,..}=&mut invalid[0] {flows.push(NewFlow{from:2,to:0,condition:"feedback".into()});}
-        let failure=edit(&runtime,DesignRequest{session_id:session_id.clone(),scope_changes:BTreeMap::new(),apply:true,expected_revisions:preview.documents.iter().map(|d|(d.path.clone(),d.revision.clone())).collect(),changes:invalid}).await.unwrap_err();
-        assert!(failure.to_string().contains("acyclic"));
-        assert_eq!(std::fs::read_to_string(dir.path().join("schematics/main.cmmn")).unwrap(),root_before);
-        assert!(!dir.path().join("schematics/shop/ReadValue/main.bpmn").exists());
-        assert!(!dir.path().join("schematics/shop/ReadValue/docs/Step_1.md").exists());
-        let result = edit(&runtime, DesignRequest { session_id: session_id.clone(), scope_changes: BTreeMap::new(), apply: true, expected_revisions: preview.documents.into_iter().map(|d| (d.path,d.revision)).collect(), changes }).await.unwrap();
+        let preview = edit(
+            &runtime,
+            DesignRequest {
+                session_id: session_id.clone(),
+                scope_changes: BTreeMap::new(),
+                apply: false,
+                expected_revisions: BTreeMap::new(),
+                changes: changes.clone(),
+            },
+        )
+        .await
+        .unwrap();
+        assert!(
+            runtime.live_state().await.unwrap().sessions[&session_id]
+                .tasks
+                .is_empty()
+        );
+        let root_before = std::fs::read_to_string(dir.path().join("schematics/main.cmmn")).unwrap();
+        let mut invalid = changes.clone();
+        if let DesignChange::CreateBpmnProcess { flows, .. } = &mut invalid[0] {
+            flows.push(NewFlow {
+                from: 99,
+                to: 0,
+                condition: "invalid endpoint".into(),
+            });
+        }
+        let failure = edit(
+            &runtime,
+            DesignRequest {
+                session_id: session_id.clone(),
+                scope_changes: BTreeMap::new(),
+                apply: true,
+                expected_revisions: preview
+                    .documents
+                    .iter()
+                    .map(|d| (d.path.clone(), d.revision.clone()))
+                    .collect(),
+                changes: invalid,
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(failure.to_string().contains("missing named step"));
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("schematics/main.cmmn")).unwrap(),
+            root_before
+        );
+        assert!(
+            !dir.path()
+                .join("schematics/shop/ReadValue/main.bpmn")
+                .exists()
+        );
+        assert!(
+            !dir.path()
+                .join("schematics/shop/ReadValue/docs/Step_1.md")
+                .exists()
+        );
+        let result = edit(
+            &runtime,
+            DesignRequest {
+                session_id: session_id.clone(),
+                scope_changes: BTreeMap::new(),
+                apply: true,
+                expected_revisions: preview
+                    .documents
+                    .into_iter()
+                    .map(|d| (d.path, d.revision))
+                    .collect(),
+                changes,
+            },
+        )
+        .await
+        .unwrap();
         assert!(result.applied && result.live_model_verified);
         let published = runtime.live_state().await.unwrap();
         let current = &published.sessions[&session_id];
         assert_eq!(current.goals.len(), 2);
-        assert_eq!(current.execution_request, before.sessions[&session_id].execution_request);
+        assert_eq!(
+            current.execution_request,
+            before.sessions[&session_id].execution_request
+        );
         assert!(!current.paused);
-        assert!(current.tasks.values().any(|t| t.purpose == "evaluate" && t.label == "Return configured value"));
-        let xml=std::fs::read_to_string(dir.path().join("schematics/shop/ReadValue/main.bpmn")).unwrap();
-        assert_eq!((bounds(&xml,"Step_0").unwrap().2,bounds(&xml,"Step_0").unwrap().3),(36.,36.));
-        assert_eq!((bounds(&xml,"Step_2").unwrap().2,bounds(&xml,"Step_2").unwrap().3),(36.,36.));
-        assert!(bounds(&xml,"Step_0").unwrap().0<bounds(&xml,"Step_1").unwrap().0);
-        assert_eq!(std::fs::read_to_string(dir.path().join("schematics/shop/ReadValue/docs/Step_1.md")).unwrap(),"Return the configured value unchanged; acceptance compares exact returned value.");
-
+        assert!(
+            current
+                .tasks
+                .values()
+                .any(|t| t.purpose == "evaluate" && t.label == "Return configured value")
+        );
+        let xml = std::fs::read_to_string(dir.path().join("schematics/shop/ReadValue/main.bpmn"))
+            .unwrap();
+        assert_eq!(
+            (
+                bounds(&xml, "Step_0").unwrap().2,
+                bounds(&xml, "Step_0").unwrap().3
+            ),
+            (36., 36.)
+        );
+        assert_eq!(
+            (
+                bounds(&xml, "Step_2").unwrap().2,
+                bounds(&xml, "Step_2").unwrap().3
+            ),
+            (36., 36.)
+        );
+        assert!(bounds(&xml, "Step_0").unwrap().0 < bounds(&xml, "Step_1").unwrap().0);
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("schematics/shop/ReadValue/docs/Step_1.md"))
+                .unwrap(),
+            "Return the configured value unchanged; acceptance compares exact returned value."
+        );
     }
 
     #[tokio::test]
@@ -1846,7 +2024,11 @@ mod tests {
             std::fs::read_to_string(dir.path().join("schematics/shop/Order/main.bpmn")).unwrap();
         assert!(xml.contains("Read configured value"));
         assert!(xml.contains("implementationStatus=\"open\""));
-        assert_eq!(bounds(&xml,"A").unwrap(),(100.,100.,100.,80.),"Markdown and label updates must not reflow");
+        assert_eq!(
+            bounds(&xml, "A").unwrap(),
+            (100., 100., 100., 80.),
+            "Markdown and label updates must not reflow"
+        );
         assert_eq!(
             std::fs::read_to_string(dir.path().join("schematics/shop/Order/docs/A.md")).unwrap(),
             "Return the configured value."
@@ -1917,7 +2099,7 @@ mod tests {
         let result = edit(
             &runtime,
             DesignRequest {
-                session_id:session_id.clone(),
+                session_id: session_id.clone(),
                 scope_changes: BTreeMap::new(),
                 apply: true,
                 expected_revisions: preview
@@ -1937,21 +2119,62 @@ mod tests {
             std::fs::read_to_string(dir.path().join("schematics/shop/Order/main.bpmn")).unwrap();
         assert!(xml.contains("bpmn:endEvent"));
         assert!(xml.contains("bpmnElement=\"Finish\""));
-        let end=bounds(&xml,"Done").unwrap();
-        assert_eq!((end.2,end.3),(36.,36.));
-        assert_ne!((end.0,end.1),(400.,100.),"structural edits must use engine geometry without a reset request");
-        assert_ne!(bounds(&xml,"A").unwrap(),(100.,100.,100.,80.));
-        let done=nodes.iter().find(|n|n.source_id=="Done").unwrap().id.clone();
-        let removals=vec![DesignChange::RemoveNode{node_ref:done}];
-        let preview=edit(&runtime,DesignRequest{session_id:session_id.clone(),scope_changes:BTreeMap::new(),apply:false,expected_revisions:BTreeMap::new(),changes:removals.clone()}).await.unwrap();
-        let removed=edit(&runtime,DesignRequest{session_id:session_id.clone(),scope_changes:BTreeMap::new(),apply:true,expected_revisions:preview.documents.into_iter().map(|d|(d.path,d.revision)).collect(),changes:removals}).await.unwrap();
+        let end = bounds(&xml, "Done").unwrap();
+        assert_eq!((end.2, end.3), (36., 36.));
+        assert_ne!(
+            (end.0, end.1),
+            (400., 100.),
+            "structural edits must use engine geometry without a reset request"
+        );
+        assert_ne!(bounds(&xml, "A").unwrap(), (100., 100., 100., 80.));
+        let done = nodes
+            .iter()
+            .find(|n| n.source_id == "Done")
+            .unwrap()
+            .id
+            .clone();
+        let removals = vec![DesignChange::RemoveNode { node_ref: done }];
+        let preview = edit(
+            &runtime,
+            DesignRequest {
+                session_id: session_id.clone(),
+                scope_changes: BTreeMap::new(),
+                apply: false,
+                expected_revisions: BTreeMap::new(),
+                changes: removals.clone(),
+            },
+        )
+        .await
+        .unwrap();
+        let removed = edit(
+            &runtime,
+            DesignRequest {
+                session_id: session_id.clone(),
+                scope_changes: BTreeMap::new(),
+                apply: true,
+                expected_revisions: preview
+                    .documents
+                    .into_iter()
+                    .map(|d| (d.path, d.revision))
+                    .collect(),
+                changes: removals,
+            },
+        )
+        .await
+        .unwrap();
         assert!(removed.applied && removed.live_model_verified);
-        let remaining=std::fs::read_to_string(dir.path().join("schematics/shop/Order/main.bpmn")).unwrap();
+        let remaining =
+            std::fs::read_to_string(dir.path().join("schematics/shop/Order/main.bpmn")).unwrap();
         assert!(!remaining.contains("id=\"Done\"") && !remaining.contains("id=\"Finish\""));
-        assert_eq!(std::fs::read_to_string(dir.path().join("schematics/shop/Order/docs/Done.md")).unwrap(),"Complete the request.");
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("schematics/shop/Order/docs/Done.md")).unwrap(),
+            "Complete the request."
+        );
 
-        assert_eq!(std::fs::read_to_string(dir.path().join("schematics/shop/Order/docs/A.md")).unwrap(),"Return the configured value.");
-
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("schematics/shop/Order/docs/A.md")).unwrap(),
+            "Return the configured value."
+        );
     }
     #[tokio::test]
     async fn new_chat_approved_flow_is_linked_and_evaluated_without_a_browser() {
@@ -2078,100 +2301,412 @@ mod tests {
 
     #[tokio::test]
     async fn layout_reset_is_revision_guarded_and_does_not_create_build_work() {
-        let dir=tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join(".ss")).unwrap();
         std::fs::create_dir_all(dir.path().join("schematics/shop/Order/docs")).unwrap();
-        std::fs::write(dir.path().join(".ss/project-id"),"layout").unwrap();
+        std::fs::write(dir.path().join(".ss/project-id"), "layout").unwrap();
         std::fs::write(dir.path().join("schematics/main.cmmn"),r#"<cmmn:definitions xmlns:cmmn="x" xmlns:ssw="y" id="Root" ssw:packageName="shop"><cmmn:processTask id="OrderDefinition" ssw:architecturalName="shop.Order"/><cmmn:planItem id="Order" definitionRef="OrderDefinition"/></cmmn:definitions>"#).unwrap();
-        let path=dir.path().join("schematics/shop/Order/main.bpmn");
-        let original=layout::reflow_fixture(); std::fs::write(&path,&original).unwrap();
-        let markdown=dir.path().join("schematics/shop/Order/docs/Start.md");
-        std::fs::write(&markdown,"Keep this contract.").unwrap();
-        let runtime=crate::project_runtime::ProjectRuntime::load(dir.path(),LoadOptions::deterministic_test()).unwrap();
-        runtime.graph.attach_workflow(std::sync::Arc::new(runtime.clone())).await;
-        let before=runtime.live_state().await.unwrap();
-        let target=before.nodes.values().find(|n|n.input.source_id=="Start").unwrap().input.id.clone();
-        let opened=runtime.live_command(crate::live_sessions::Command::Open{chat_id:"layout".into(),name:"Repair layout".into(),goal:"Restore standard layout".into()}).await.unwrap();
-        let session=opened["sessionId"].as_str().unwrap().to_string();
-        let changes=vec![DesignChange::ResetBpmnLayout{diagram_ref:target,reflow:false}];
-        let preview=edit(&runtime,DesignRequest{session_id:session.clone(),scope_changes:BTreeMap::new(),apply:false,expected_revisions:BTreeMap::new(),changes:changes.clone()}).await.unwrap();
-        assert!(!preview.applied);assert_eq!(std::fs::read_to_string(&path).unwrap(),original);
-        let mut revisions:BTreeMap<_,_>=preview.documents.into_iter().map(|d|(d.path,d.revision)).collect();
-        let correct=revisions.clone(); for v in revisions.values_mut(){*v="stale".into();}
-        assert!(edit(&runtime,DesignRequest{session_id:session.clone(),scope_changes:BTreeMap::new(),apply:true,expected_revisions:revisions,changes:changes.clone()}).await.is_err());
-        assert_eq!(std::fs::read_to_string(&path).unwrap(),original);
-        let applied=edit(&runtime,DesignRequest{session_id:session.clone(),scope_changes:BTreeMap::new(),apply:true,expected_revisions:correct,changes}).await.unwrap();
-        assert!(applied.applied && applied.live_model_verified);
-        assert_eq!(std::fs::read_to_string(&markdown).unwrap(),"Keep this contract.");
-        let after=runtime.live_state().await.unwrap();
-        assert!(after.sessions[&session].tasks.is_empty());
-        for (id,node) in &before.nodes {
-            assert_eq!(after.nodes[id].input.status,node.input.status);
+        let path = dir.path().join("schematics/shop/Order/main.bpmn");
+        let original = layout::reflow_fixture();
+        std::fs::write(&path, &original).unwrap();
+        let markdown = dir.path().join("schematics/shop/Order/docs/Start.md");
+        std::fs::write(&markdown, "Keep this contract.").unwrap();
+        let runtime = crate::project_runtime::ProjectRuntime::load(
+            dir.path(),
+            LoadOptions::deterministic_test(),
+        )
+        .unwrap();
+        runtime
+            .graph
+            .attach_workflow(std::sync::Arc::new(runtime.clone()))
+            .await;
+        let before = runtime.live_state().await.unwrap();
+        let target = before
+            .nodes
+            .values()
+            .find(|n| n.input.source_id == "Start")
+            .unwrap()
+            .input
+            .id
+            .clone();
+        let opened = runtime
+            .live_command(crate::live_sessions::Command::Open {
+                chat_id: "layout".into(),
+                name: "Repair layout".into(),
+                goal: "Restore standard layout".into(),
+            })
+            .await
+            .unwrap();
+        let session = opened["sessionId"].as_str().unwrap().to_string();
+        let changes = vec![DesignChange::ResetBpmnLayout {
+            diagram_ref: target,
+            reflow: false,
+        }];
+        let preview = edit(
+            &runtime,
+            DesignRequest {
+                session_id: session.clone(),
+                scope_changes: BTreeMap::new(),
+                apply: false,
+                expected_revisions: BTreeMap::new(),
+                changes: changes.clone(),
+            },
+        )
+        .await
+        .unwrap();
+        assert!(!preview.applied);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+        let mut revisions: BTreeMap<_, _> = preview
+            .documents
+            .into_iter()
+            .map(|d| (d.path, d.revision))
+            .collect();
+        let correct = revisions.clone();
+        for v in revisions.values_mut() {
+            *v = "stale".into();
         }
-        let output=std::fs::read_to_string(&path).unwrap();
-        assert_eq!(output,layout::reset(&original).unwrap());
-        let reflow_changes=vec![DesignChange::ResetBpmnLayout{diagram_ref:after.nodes.values().find(|n|n.input.source_id=="Start").unwrap().input.id.clone(),reflow:true}];
-        let preview=edit(&runtime,DesignRequest{session_id:session.clone(),scope_changes:BTreeMap::new(),apply:false,expected_revisions:BTreeMap::new(),changes:reflow_changes.clone()}).await.unwrap();
-        let applied=edit(&runtime,DesignRequest{session_id:session.clone(),scope_changes:BTreeMap::new(),apply:true,expected_revisions:preview.documents.into_iter().map(|d|(d.path,d.revision)).collect(),changes:reflow_changes}).await.unwrap();
+        assert!(
+            edit(
+                &runtime,
+                DesignRequest {
+                    session_id: session.clone(),
+                    scope_changes: BTreeMap::new(),
+                    apply: true,
+                    expected_revisions: revisions,
+                    changes: changes.clone()
+                }
+            )
+            .await
+            .is_err()
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+        let applied = edit(
+            &runtime,
+            DesignRequest {
+                session_id: session.clone(),
+                scope_changes: BTreeMap::new(),
+                apply: true,
+                expected_revisions: correct,
+                changes,
+            },
+        )
+        .await
+        .unwrap();
         assert!(applied.applied && applied.live_model_verified);
-        let output=std::fs::read_to_string(&path).unwrap();
-        assert_eq!(output,layout::reflow(&original).unwrap());
-        assert!(runtime.live_state().await.unwrap().sessions[&session].tasks.is_empty());
-        assert_eq!(std::fs::read_to_string(&markdown).unwrap(),"Keep this contract.");
+        assert_eq!(
+            std::fs::read_to_string(&markdown).unwrap(),
+            "Keep this contract."
+        );
+        let after = runtime.live_state().await.unwrap();
+        assert!(after.sessions[&session].tasks.is_empty());
+        for (id, node) in &before.nodes {
+            assert_eq!(after.nodes[id].input.status, node.input.status);
+        }
+        let output = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(output, layout::reset(&original).unwrap());
+        let reflow_changes = vec![DesignChange::ResetBpmnLayout {
+            diagram_ref: after
+                .nodes
+                .values()
+                .find(|n| n.input.source_id == "Start")
+                .unwrap()
+                .input
+                .id
+                .clone(),
+            reflow: true,
+        }];
+        let preview = edit(
+            &runtime,
+            DesignRequest {
+                session_id: session.clone(),
+                scope_changes: BTreeMap::new(),
+                apply: false,
+                expected_revisions: BTreeMap::new(),
+                changes: reflow_changes.clone(),
+            },
+        )
+        .await
+        .unwrap();
+        let applied = edit(
+            &runtime,
+            DesignRequest {
+                session_id: session.clone(),
+                scope_changes: BTreeMap::new(),
+                apply: true,
+                expected_revisions: preview
+                    .documents
+                    .into_iter()
+                    .map(|d| (d.path, d.revision))
+                    .collect(),
+                changes: reflow_changes,
+            },
+        )
+        .await
+        .unwrap();
+        assert!(applied.applied && applied.live_model_verified);
+        let output = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(output, layout::reflow(&original).unwrap());
+        assert!(
+            runtime.live_state().await.unwrap().sessions[&session]
+                .tasks
+                .is_empty()
+        );
+        assert_eq!(
+            std::fs::read_to_string(&markdown).unwrap(),
+            "Keep this contract."
+        );
 
-        let image=render_saved(&runtime,"shop/Order/main.bpmn").unwrap();
-        let list=tags(&output).unwrap();
-        let first=list.iter().find(|t|t.name.ends_with("waypoint")).unwrap();
-        assert!(image.svg.contains(&format!("M {} {}",attribute(first,"x").unwrap(),attribute(first,"y").unwrap())));
+        let image = render_saved(&runtime, "shop/Order/main.bpmn").unwrap();
+        let list = tags(&output).unwrap();
+        let first = list.iter().find(|t| t.name.ends_with("waypoint")).unwrap();
+        assert!(image.svg.contains(&format!(
+            "M {} {}",
+            attribute(first, "x").unwrap(),
+            attribute(first, "y").unwrap()
+        )));
     }
 
     #[tokio::test]
     async fn structural_edits_layout_multiple_pools_and_message_flows_atomically() {
-        let dir=tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join(".ss")).unwrap();
         std::fs::create_dir_all(dir.path().join("schematics/shop/Order/docs")).unwrap();
-        std::fs::write(dir.path().join(".ss/project-id"),"collaboration").unwrap();
+        std::fs::write(dir.path().join(".ss/project-id"), "collaboration").unwrap();
         std::fs::write(dir.path().join("schematics/main.cmmn"),r#"<cmmn:definitions xmlns:cmmn="x" xmlns:ssw="y" id="Root" ssw:packageName="shop"><cmmn:processTask id="OrderDefinition" ssw:architecturalName="shop.Order"/><cmmn:planItem id="Order" definitionRef="OrderDefinition"/></cmmn:definitions>"#).unwrap();
-        let file=dir.path().join("schematics/shop/Order/main.bpmn");
-        std::fs::write(&file,layout::reflow_fixture()).unwrap();
-        let original_doc=dir.path().join("schematics/shop/Order/docs/Start.md");
-        std::fs::write(&original_doc,"Preserve original behavior and Markdown.").unwrap();
-        let runtime=crate::project_runtime::ProjectRuntime::load(dir.path(),LoadOptions::deterministic_test()).unwrap();
-        runtime.graph.attach_workflow(std::sync::Arc::new(runtime.clone())).await;
-        let state=runtime.live_state().await.unwrap();
-        let root=state.nodes.values().find(|n|n.input.element_type=="bpmn").unwrap().input.id.clone();
-        let opened=runtime.live_command(crate::live_sessions::Command::Open{chat_id:"collaboration".into(),name:"Collaborating services".into(),goal:"Add a peer and request/response messages".into()}).await.unwrap();
-        let session=opened["sessionId"].as_str().unwrap().to_string();
-        let changes=vec![DesignChange::AddBpmnPool{diagram_ref:root.clone(),pool_id:"OtherPool".into(),label:"Peer service".into(),x:0.,y:500.,width:800.,height:300.}];
-        let preview=edit(&runtime,DesignRequest{session_id:session.clone(),scope_changes:BTreeMap::new(),apply:false,expected_revisions:BTreeMap::new(),changes:changes.clone()}).await.unwrap();
-        let applied=edit(&runtime,DesignRequest{session_id:session.clone(),scope_changes:BTreeMap::new(),apply:true,expected_revisions:preview.documents.into_iter().map(|d|(d.path,d.revision)).collect(),changes}).await.unwrap();
+        let file = dir.path().join("schematics/shop/Order/main.bpmn");
+        std::fs::write(&file, layout::reflow_fixture()).unwrap();
+        let original_doc = dir.path().join("schematics/shop/Order/docs/Start.md");
+        std::fs::write(&original_doc, "Preserve original behavior and Markdown.").unwrap();
+        let runtime = crate::project_runtime::ProjectRuntime::load(
+            dir.path(),
+            LoadOptions::deterministic_test(),
+        )
+        .unwrap();
+        runtime
+            .graph
+            .attach_workflow(std::sync::Arc::new(runtime.clone()))
+            .await;
+        let state = runtime.live_state().await.unwrap();
+        let root = state
+            .nodes
+            .values()
+            .find(|n| n.input.element_type == "bpmn")
+            .unwrap()
+            .input
+            .id
+            .clone();
+        let opened = runtime
+            .live_command(crate::live_sessions::Command::Open {
+                chat_id: "collaboration".into(),
+                name: "Collaborating services".into(),
+                goal: "Add a peer and request/response messages".into(),
+            })
+            .await
+            .unwrap();
+        let session = opened["sessionId"].as_str().unwrap().to_string();
+        let changes = vec![DesignChange::AddBpmnPool {
+            diagram_ref: root.clone(),
+            pool_id: "OtherPool".into(),
+            label: "Peer service".into(),
+            x: 0.,
+            y: 500.,
+            width: 800.,
+            height: 300.,
+        }];
+        let preview = edit(
+            &runtime,
+            DesignRequest {
+                session_id: session.clone(),
+                scope_changes: BTreeMap::new(),
+                apply: false,
+                expected_revisions: BTreeMap::new(),
+                changes: changes.clone(),
+            },
+        )
+        .await
+        .unwrap();
+        let applied = edit(
+            &runtime,
+            DesignRequest {
+                session_id: session.clone(),
+                scope_changes: BTreeMap::new(),
+                apply: true,
+                expected_revisions: preview
+                    .documents
+                    .into_iter()
+                    .map(|d| (d.path, d.revision))
+                    .collect(),
+                changes,
+            },
+        )
+        .await
+        .unwrap();
         assert!(applied.applied && applied.live_model_verified);
-        let state=runtime.live_state().await.unwrap();
-        let peer=state.nodes.values().find(|n|n.input.source_id=="OtherPool").unwrap().input.id.clone();
-        let mut changes=vec![];
-        for(id,kind)in[("PeerStart","bpmn:StartEvent"),("PeerReceive","bpmn:ReceiveTask"),("PeerEnd","bpmn:EndEvent")] {
-            changes.push(DesignChange::AddBpmnElement{parent_ref:peer.clone(),node_id:id.into(),bpmn_type:kind.into(),label:id.into(),markdown:"Handle the documented request exactly; café.".into(),event_definitions:vec![],x:0.,y:0.});
+        let state = runtime.live_state().await.unwrap();
+        let peer = state
+            .nodes
+            .values()
+            .find(|n| n.input.source_id == "OtherPool")
+            .unwrap()
+            .input
+            .id
+            .clone();
+        let mut changes = vec![];
+        for (id, kind) in [
+            ("PeerStart", "bpmn:StartEvent"),
+            ("PeerReceive", "bpmn:ReceiveTask"),
+            ("PeerEnd", "bpmn:EndEvent"),
+        ] {
+            changes.push(DesignChange::AddBpmnElement {
+                parent_ref: peer.clone(),
+                node_id: id.into(),
+                bpmn_type: kind.into(),
+                label: id.into(),
+                markdown: "Handle the documented request exactly; café.".into(),
+                event_definitions: vec![],
+                x: 0.,
+                y: 0.,
+            });
         }
-        for(id,source,target,kind)in[("PeerF0","PeerStart","PeerReceive","bpmn:SequenceFlow"),("PeerF1","PeerReceive","PeerEnd","bpmn:SequenceFlow"),("Request","Obstacle","PeerReceive","bpmn:MessageFlow"),("Response","PeerReceive","Obstacle","bpmn:MessageFlow")] {
-            changes.push(DesignChange::ConnectBpmnEdge{parent_ref:root.clone(),source_ref:source.into(),target_ref:target.into(),flow_id:id.into(),label:id.into(),bpmn_type:kind.into()});
+        for (id, source, target, kind) in [
+            ("PeerF0", "PeerStart", "PeerReceive", "bpmn:SequenceFlow"),
+            ("PeerF1", "PeerReceive", "PeerEnd", "bpmn:SequenceFlow"),
+            ("Request", "Obstacle", "PeerReceive", "bpmn:MessageFlow"),
+            ("Response", "PeerReceive", "Obstacle", "bpmn:MessageFlow"),
+        ] {
+            changes.push(DesignChange::ConnectBpmnEdge {
+                parent_ref: root.clone(),
+                source_ref: source.into(),
+                target_ref: target.into(),
+                flow_id: id.into(),
+                label: id.into(),
+                bpmn_type: kind.into(),
+            });
         }
-        let preview=edit(&runtime,DesignRequest{session_id:session.clone(),scope_changes:BTreeMap::new(),apply:false,expected_revisions:BTreeMap::new(),changes:changes.clone()}).await.unwrap();
-        let applied=edit(&runtime,DesignRequest{session_id:session.clone(),scope_changes:BTreeMap::new(),apply:true,expected_revisions:preview.documents.into_iter().map(|d|(d.path,d.revision)).collect(),changes}).await.unwrap();
+        let preview = edit(
+            &runtime,
+            DesignRequest {
+                session_id: session.clone(),
+                scope_changes: BTreeMap::new(),
+                apply: false,
+                expected_revisions: BTreeMap::new(),
+                changes: changes.clone(),
+            },
+        )
+        .await
+        .unwrap();
+        let applied = edit(
+            &runtime,
+            DesignRequest {
+                session_id: session.clone(),
+                scope_changes: BTreeMap::new(),
+                apply: true,
+                expected_revisions: preview
+                    .documents
+                    .into_iter()
+                    .map(|d| (d.path, d.revision))
+                    .collect(),
+                changes,
+            },
+        )
+        .await
+        .unwrap();
         assert!(applied.applied && applied.live_model_verified);
-        let xml=std::fs::read_to_string(&file).unwrap();let list=tags(&xml).unwrap();
-        assert_eq!(list.iter().filter(|t|t.name.ends_with("participant")).count(),2);
-        assert_eq!(list.iter().filter(|t|t.name.ends_with("messageFlow")).count(),2);
-        assert_eq!(std::fs::read_to_string(&original_doc).unwrap(),"Preserve original behavior and Markdown.");
-        assert_eq!(std::fs::read_to_string(dir.path().join("schematics/shop/Order/docs/PeerReceive.md")).unwrap(),"Handle the documented request exactly; café.");
-        let (x1,y1,w1,h1)=bounds(&xml,"Pool").unwrap();let (x2,y2,w2,h2)=bounds(&xml,"OtherPool").unwrap();
-        assert!(x1+w1<=x2 || x2+w2<=x1 || y1+h1<=y2 || y2+h2<=y1);
-        let image=render_saved(&runtime,"shop/Order/main.bpmn").unwrap();assert!(image.svg.contains("stroke-dasharray"));assert!(image.svg.contains("message-end"));assert!(image.svg.contains("rotate(-90)"));
-        let state=runtime.live_state().await.unwrap();let gate=state.nodes.values().find(|n|n.input.source_id=="Gate").unwrap().input.id.clone();
-        for(kind,source,target,reason)in[("bpmn:MessageFlow","Obstacle","End","different pools"),("bpmn:SequenceFlow","Gate","PeerReceive","cannot cross pools"),("bpmn:MessageFlow","Gate","PeerReceive","activities, events or pools"),("bpmn:SequenceFlow","OtherPool","PeerReceive","flow nodes")] {
-            let before=std::fs::read_to_string(&file).unwrap();
-            let changes=vec![DesignChange::UpdateNode{node_ref:gate.clone(),label:None,markdown:Some("Must not be saved".into())},DesignChange::ConnectBpmnEdge{parent_ref:root.clone(),source_ref:source.into(),target_ref:target.into(),flow_id:"InvalidConnection".into(),label:"Invalid".into(),bpmn_type:kind.into()}];
-            let result=edit(&runtime,DesignRequest{session_id:session.clone(),scope_changes:BTreeMap::new(),apply:true,expected_revisions:BTreeMap::new(),changes}).await.unwrap_err();
-            assert!(result.to_string().contains(reason));assert_eq!(std::fs::read_to_string(&file).unwrap(),before);assert!(!dir.path().join("schematics/shop/Order/docs/Gate.md").exists());
+        let xml = std::fs::read_to_string(&file).unwrap();
+        let list = tags(&xml).unwrap();
+        assert_eq!(
+            list.iter()
+                .filter(|t| t.name.ends_with("participant"))
+                .count(),
+            2
+        );
+        assert_eq!(
+            list.iter()
+                .filter(|t| t.name.ends_with("messageFlow"))
+                .count(),
+            2
+        );
+        assert_eq!(
+            std::fs::read_to_string(&original_doc).unwrap(),
+            "Preserve original behavior and Markdown."
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("schematics/shop/Order/docs/PeerReceive.md"))
+                .unwrap(),
+            "Handle the documented request exactly; café."
+        );
+        let (x1, y1, w1, h1) = bounds(&xml, "Pool").unwrap();
+        let (x2, y2, w2, h2) = bounds(&xml, "OtherPool").unwrap();
+        assert!(x1 + w1 <= x2 || x2 + w2 <= x1 || y1 + h1 <= y2 || y2 + h2 <= y1);
+        let image = render_saved(&runtime, "shop/Order/main.bpmn").unwrap();
+        assert!(image.svg.contains("stroke-dasharray"));
+        assert!(image.svg.contains("message-end"));
+        assert!(image.svg.contains("rotate(-90)"));
+        let state = runtime.live_state().await.unwrap();
+        let gate = state
+            .nodes
+            .values()
+            .find(|n| n.input.source_id == "Gate")
+            .unwrap()
+            .input
+            .id
+            .clone();
+        for (kind, source, target, reason) in [
+            ("bpmn:MessageFlow", "Obstacle", "End", "different pools"),
+            (
+                "bpmn:SequenceFlow",
+                "Gate",
+                "PeerReceive",
+                "cannot cross pools",
+            ),
+            (
+                "bpmn:MessageFlow",
+                "Gate",
+                "PeerReceive",
+                "activities, events or pools",
+            ),
+            (
+                "bpmn:SequenceFlow",
+                "OtherPool",
+                "PeerReceive",
+                "flow nodes",
+            ),
+        ] {
+            let before = std::fs::read_to_string(&file).unwrap();
+            let changes = vec![
+                DesignChange::UpdateNode {
+                    node_ref: gate.clone(),
+                    label: None,
+                    markdown: Some("Must not be saved".into()),
+                },
+                DesignChange::ConnectBpmnEdge {
+                    parent_ref: root.clone(),
+                    source_ref: source.into(),
+                    target_ref: target.into(),
+                    flow_id: "InvalidConnection".into(),
+                    label: "Invalid".into(),
+                    bpmn_type: kind.into(),
+                },
+            ];
+            let result = edit(
+                &runtime,
+                DesignRequest {
+                    session_id: session.clone(),
+                    scope_changes: BTreeMap::new(),
+                    apply: true,
+                    expected_revisions: BTreeMap::new(),
+                    changes,
+                },
+            )
+            .await
+            .unwrap_err();
+            assert!(result.to_string().contains(reason));
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+            assert!(
+                !dir.path()
+                    .join("schematics/shop/Order/docs/Gate.md")
+                    .exists()
+            );
         }
     }
 
@@ -2232,7 +2767,9 @@ pub async fn render(
     request: FlowImageRequest,
 ) -> Result<FlowImage> {
     let (nodes, _) = runtime.graph.live_inventory().await;
-    let n = nodes.iter().find(|n| n.id == request.node_ref)
+    let n = nodes
+        .iter()
+        .find(|n| n.id == request.node_ref)
         .ok_or_else(|| error("flow image target must be a current reachable canonical node"))?;
     if !n.diagram.ends_with(".bpmn") {
         return Err(error(
@@ -2242,22 +2779,39 @@ pub async fn render(
     render_saved(runtime, &n.diagram)
 }
 fn layout_number(tag: &Tag, key: &str) -> Result<f64> {
-    attribute(tag,key).and_then(|v|v.parse::<f64>().ok()).filter(|v|v.is_finite()).ok_or_else(||error("invalid saved layout coordinate"))
+    attribute(tag, key)
+        .and_then(|v| v.parse::<f64>().ok())
+        .filter(|v| v.is_finite())
+        .ok_or_else(|| error("invalid saved layout coordinate"))
 }
 fn svg_label(text: &str, x: f64, y: f64, width: f64, height: f64) -> String {
-    let mut lines=vec![String::new()];
-    let columns=(width / 6.).max(1.) as usize;
+    let mut lines = vec![String::new()];
+    let columns = (width / 6.).max(1.) as usize;
     for word in text.split_whitespace() {
-        let line=lines.last_mut().unwrap();
-        if !line.is_empty() && line.chars().count()+word.chars().count()+1 > columns {lines.push(word.into());}
-        else {if !line.is_empty(){line.push(' ');}line.push_str(word);}
+        let line = lines.last_mut().unwrap();
+        if !line.is_empty() && line.chars().count() + word.chars().count() + 1 > columns {
+            lines.push(word.into());
+        } else {
+            if !line.is_empty() {
+                line.push(' ');
+            }
+            line.push_str(word);
+        }
     }
-    let first=y+(height-lines.len() as f64*14.)/2.+11.;
-    let mut svg=format!("<text text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"12\" fill=\"#111827\"><title>{}</title>",quick_xml::escape::escape(text));
-    for (i,line) in lines.iter().enumerate() {
-        svg+=&format!("<tspan x=\"{}\" y=\"{}\">{}</tspan>",x+width/2.,first+i as f64*14.,quick_xml::escape::escape(line));
+    let first = y + (height - lines.len() as f64 * 14.) / 2. + 11.;
+    let mut svg = format!(
+        "<text text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"12\" fill=\"#111827\"><title>{}</title>",
+        quick_xml::escape::escape(text)
+    );
+    for (i, line) in lines.iter().enumerate() {
+        svg += &format!(
+            "<tspan x=\"{}\" y=\"{}\">{}</tspan>",
+            x + width / 2.,
+            first + i as f64 * 14.,
+            quick_xml::escape::escape(line)
+        );
     }
-    svg+"</text>"
+    svg + "</text>"
 }
 fn render_saved(
     runtime: &crate::project_runtime::ProjectRuntime,
@@ -2287,17 +2841,30 @@ fn render_saved(
             "BPMN has no saved shapes to render; implementation continues",
         ));
     }
-    let mut min_x: f64 = 0.; let mut min_y: f64 = 0.;
+    let mut min_x: f64 = 0.;
+    let mut min_y: f64 = 0.;
     for t in &list {
-        if matches!(t.name.rsplit(':').next(),Some("Bounds"|"waypoint")) {
-            if let (Ok(x),Ok(y)) = (layout_number(t,"x"),layout_number(t,"y")) {
-                min_x=min_x.min(x-20.);min_y=min_y.min(y-20.);
-                width=width.max(x+attribute(t,"width").and_then(|s|s.parse::<f64>().ok()).unwrap_or(0.)+40.);
-                height=height.max(y+attribute(t,"height").and_then(|s|s.parse::<f64>().ok()).unwrap_or(0.)+40.);
+        if matches!(t.name.rsplit(':').next(), Some("Bounds" | "waypoint")) {
+            if let (Ok(x), Ok(y)) = (layout_number(t, "x"), layout_number(t, "y")) {
+                min_x = min_x.min(x - 20.);
+                min_y = min_y.min(y - 20.);
+                width = width.max(
+                    x + attribute(t, "width")
+                        .and_then(|s| s.parse::<f64>().ok())
+                        .unwrap_or(0.)
+                        + 40.,
+                );
+                height = height.max(
+                    y + attribute(t, "height")
+                        .and_then(|s| s.parse::<f64>().ok())
+                        .unwrap_or(0.)
+                        + 40.,
+                );
             }
         }
     }
-    let view_width=width-min_x; let view_height=height-min_y;
+    let view_width = width - min_x;
+    let view_height = height - min_y;
     shapes.sort_by(|a, b| (b.3 * b.4).total_cmp(&(a.3 * a.4)));
     let mut svg = format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width}\" height=\"{height}\" viewBox=\"{min_x} {min_y} {view_width} {view_height}\"><defs><marker id=\"arrow\" markerWidth=\"10\" markerHeight=\"10\" refX=\"9\" refY=\"3\" orient=\"auto\"><path d=\"M0,0 L0,6 L9,3 z\" fill=\"#334155\"/></marker><marker id=\"message-start\" markerWidth=\"8\" markerHeight=\"8\" refX=\"4\" refY=\"4\"><circle cx=\"4\" cy=\"4\" r=\"3\" fill=\"white\" stroke=\"#334155\"/></marker><marker id=\"message-end\" markerWidth=\"10\" markerHeight=\"10\" refX=\"9\" refY=\"5\" orient=\"auto\"><path d=\"M0,0 L9,5 L0,10\" fill=\"white\" stroke=\"#334155\"/></marker></defs><rect x=\"{min_x}\" y=\"{min_y}\" width=\"{view_width}\" height=\"{view_height}\" fill=\"white\"/>"
@@ -2305,32 +2872,95 @@ fn render_saved(
     for (id, x, y, w, h) in &shapes {
         let t = find(&list, id)?;
         if t.name.rsplit(':').next() == Some("participant") {
-            svg += &format!("<rect x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\" fill=\"white\" stroke=\"#334155\"/>");
-            if attribute(t,"isHorizontal")!=Some("false") {
+            svg += &format!(
+                "<rect x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\" fill=\"white\" stroke=\"#334155\"/>"
+            );
+            if attribute(t, "isHorizontal") != Some("false") {
                 // The layout engine reserves a 30px participant header on the
                 // left. Keep title text there so it cannot collide with messages.
-                svg += &format!("<path d=\"M {} {} L {} {}\" stroke=\"#334155\" fill=\"none\"/>",x+30.,y,x+30.,y+h);
-                svg += &format!("<g transform=\"translate({} {}) rotate(-90)\">",x+15.,y+h/2.);
-                svg += &svg_label(attribute(t,"name").unwrap_or(id),-(h-16.)/2.,-14.,h-16.,28.);
+                svg += &format!(
+                    "<path d=\"M {} {} L {} {}\" stroke=\"#334155\" fill=\"none\"/>",
+                    x + 30.,
+                    y,
+                    x + 30.,
+                    y + h
+                );
+                svg += &format!(
+                    "<g transform=\"translate({} {}) rotate(-90)\">",
+                    x + 15.,
+                    y + h / 2.
+                );
+                svg += &svg_label(
+                    attribute(t, "name").unwrap_or(id),
+                    -(h - 16.) / 2.,
+                    -14.,
+                    h - 16.,
+                    28.,
+                );
                 svg += "</g>";
             } else {
-                svg += &svg_label(attribute(t,"name").unwrap_or(id),x+8.,y+4.,w-16.,28.);
+                svg += &svg_label(
+                    attribute(t, "name").unwrap_or(id),
+                    x + 8.,
+                    y + 4.,
+                    w - 16.,
+                    28.,
+                );
             }
         }
     }
-    for edge in list.iter().filter(|t| t.name.rsplit(':').next() == Some("BPMNEdge")) {
-        let points = list.iter().filter(|t| t.start > edge.start && t.end < edge.end && t.name.rsplit(':').next() == Some("waypoint"))
-            .map(|t| Ok((layout_number(t, "x")?, layout_number(t, "y")?))).collect::<Result<Vec<_>>>()?;
-        if points.len() < 2 { continue; }
-        let path = points.iter().enumerate().map(|(i,(x,y))| format!("{} {x} {y}", if i == 0 { "M" } else { "L" })).collect::<Vec<_>>().join(" ");
-        let message=attribute(edge,"bpmnElement").and_then(|id|find(&list,id).ok()).is_some_and(|t|t.name.rsplit(':').next()==Some("messageFlow"));
-        let style=if message { "stroke-dasharray=\"8 5\" marker-start=\"url(#message-start)\" marker-end=\"url(#message-end)\"" } else { "marker-end=\"url(#arrow)\"" };
-        svg += &format!("<path d=\"{path}\" fill=\"none\" stroke=\"#334155\" stroke-width=\"2\" {style}/>");
-        if let Some(id) = attribute(edge,"bpmnElement") {
-            let semantic = find(&list,id)?;
-            if let Some(label) = list.iter().find(|t| t.start > edge.start && t.end < edge.end && t.name.rsplit(':').next() == Some("BPMNLabel")) {
-                if let Some(b) = list.iter().find(|t| t.start > label.start && t.end < label.end && t.name.rsplit(':').next() == Some("Bounds")) {
-                    svg += &svg_label(attribute(semantic,"name").unwrap_or(""), layout_number(b,"x")?,layout_number(b,"y")?,layout_number(b,"width")?,layout_number(b,"height")?);
+    for edge in list
+        .iter()
+        .filter(|t| t.name.rsplit(':').next() == Some("BPMNEdge"))
+    {
+        let points = list
+            .iter()
+            .filter(|t| {
+                t.start > edge.start
+                    && t.end < edge.end
+                    && t.name.rsplit(':').next() == Some("waypoint")
+            })
+            .map(|t| Ok((layout_number(t, "x")?, layout_number(t, "y")?)))
+            .collect::<Result<Vec<_>>>()?;
+        if points.len() < 2 {
+            continue;
+        }
+        let path = points
+            .iter()
+            .enumerate()
+            .map(|(i, (x, y))| format!("{} {x} {y}", if i == 0 { "M" } else { "L" }))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let message = attribute(edge, "bpmnElement")
+            .and_then(|id| find(&list, id).ok())
+            .is_some_and(|t| t.name.rsplit(':').next() == Some("messageFlow"));
+        let style = if message {
+            "stroke-dasharray=\"8 5\" marker-start=\"url(#message-start)\" marker-end=\"url(#message-end)\""
+        } else {
+            "marker-end=\"url(#arrow)\""
+        };
+        svg += &format!(
+            "<path d=\"{path}\" fill=\"none\" stroke=\"#334155\" stroke-width=\"2\" {style}/>"
+        );
+        if let Some(id) = attribute(edge, "bpmnElement") {
+            let semantic = find(&list, id)?;
+            if let Some(label) = list.iter().find(|t| {
+                t.start > edge.start
+                    && t.end < edge.end
+                    && t.name.rsplit(':').next() == Some("BPMNLabel")
+            }) {
+                if let Some(b) = list.iter().find(|t| {
+                    t.start > label.start
+                        && t.end < label.end
+                        && t.name.rsplit(':').next() == Some("Bounds")
+                }) {
+                    svg += &svg_label(
+                        attribute(semantic, "name").unwrap_or(""),
+                        layout_number(b, "x")?,
+                        layout_number(b, "y")?,
+                        layout_number(b, "width")?,
+                        layout_number(b, "height")?,
+                    );
                 }
             }
         }
@@ -2372,13 +3002,42 @@ fn render_saved(
                 "<rect x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\" rx=\"8\" fill=\"{fill}\" stroke=\"#334155\" stroke-width=\"2\"/>"
             );
         }
-        let external = list.iter().find(|t| t.name.rsplit(':').next() == Some("BPMNShape") && attribute(t,"bpmnElement") == Some(id.as_str()))
-            .and_then(|shape| list.iter().find(|t| t.start > shape.start && t.end < shape.end && t.name.rsplit(':').next() == Some("BPMNLabel")))
-            .and_then(|label| list.iter().find(|t| t.start > label.start && t.end < label.end && t.name.rsplit(':').next() == Some("Bounds")));
+        let external = list
+            .iter()
+            .find(|t| {
+                t.name.rsplit(':').next() == Some("BPMNShape")
+                    && attribute(t, "bpmnElement") == Some(id.as_str())
+            })
+            .and_then(|shape| {
+                list.iter().find(|t| {
+                    t.start > shape.start
+                        && t.end < shape.end
+                        && t.name.rsplit(':').next() == Some("BPMNLabel")
+                })
+            })
+            .and_then(|label| {
+                list.iter().find(|t| {
+                    t.start > label.start
+                        && t.end < label.end
+                        && t.name.rsplit(':').next() == Some("Bounds")
+                })
+            });
         if let Some(b) = external {
-            svg += &svg_label(attribute(t,"name").unwrap_or(&id),layout_number(b,"x")?,layout_number(b,"y")?,layout_number(b,"width")?,layout_number(b,"height")?);
+            svg += &svg_label(
+                attribute(t, "name").unwrap_or(&id),
+                layout_number(b, "x")?,
+                layout_number(b, "y")?,
+                layout_number(b, "width")?,
+                layout_number(b, "height")?,
+            );
         } else {
-            svg += &svg_label(attribute(t,"name").unwrap_or(&id), x+4., y+4., w-8., h-8.);
+            svg += &svg_label(
+                attribute(t, "name").unwrap_or(&id),
+                x + 4.,
+                y + 4.,
+                w - 8.,
+                h - 8.,
+            );
         }
     }
     svg += "</svg>";

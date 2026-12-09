@@ -616,57 +616,45 @@ fn engine_geometry(xml: &str) -> Result<EngineGeometry> {
 pub(super) fn reflow(xml: &str) -> Result<String> {
     let list = tags(xml)?;
     let local = |t: &Tag| t.name.rsplit(':').next().unwrap_or("").to_string();
-    if list.iter().filter(|t| local(t) == "process").count() == 0
-        || list
-            .iter()
-            .any(|t| matches!(local(t).as_str(), "lane" | "subProcess" | "boundaryEvent"))
-    {
-        return Err(error(
-            "bpmn-auto-layout currently supports flat processes and collaborations, without lanes, subprocesses or boundary attachments",
-        ));
+    if !list.iter().any(|t| local(t) == "process") {
+        return Err(error("bpmn-auto-layout requires a process"));
     }
-    // Reject cycles in this first reflow surface rather than silently changing the
-    // meaning of a feedback path. The size/routing-only operation remains available.
-    let mut pending: BTreeMap<String, usize> = BTreeMap::new();
-    let mut outgoing: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for f in list.iter().filter(|t| local(t) == "sequenceFlow") {
-        let s = attribute(f, "sourceRef")
-            .ok_or_else(|| error("flow source missing"))?
-            .to_string();
-        let t = attribute(f, "targetRef")
-            .ok_or_else(|| error("flow target missing"))?
-            .to_string();
-        pending.entry(s.clone()).or_default();
-        *pending.entry(t.clone()).or_default() += 1;
-        outgoing.entry(s).or_default().push(t);
-    }
-    let mut ready: Vec<_> = pending
-        .iter()
-        .filter(|(_, n)| **n == 0)
-        .map(|(id, _)| id.clone())
-        .collect();
-    let mut visited = 0;
-    while let Some(id) = ready.pop() {
-        visited += 1;
-        for t in outgoing.get(&id).into_iter().flatten() {
-            let n = pending.get_mut(t).unwrap();
-            *n -= 1;
-            if *n == 0 {
-                ready.push(t.clone());
-            }
+    let flow_scope = |id: &str| -> Result<String> {
+        let element = find(&list, id)?;
+        list.iter()
+            .filter(|parent| {
+                matches!(local(parent).as_str(), "process" | "subProcess")
+                    && parent.open_end <= element.start
+                    && parent.close_start >= element.end
+            })
+            .min_by_key(|parent| parent.end - parent.start)
+            .and_then(|parent| parent.id.clone())
+            .ok_or_else(|| error("flow node has no containing process or subprocess"))
+    };
+    for event in list.iter().filter(|t| local(t) == "boundaryEvent") {
+        let event_id = attribute(event, "id").ok_or_else(|| error("boundary event ID missing"))?;
+        let host_id = attribute(event, "attachedToRef")
+            .ok_or_else(|| error("boundary event attachment missing"))?;
+        let host = find(&list, host_id)
+            .map_err(|_| error("boundary event attachment refers to a missing activity"))?;
+        let kind = local(host);
+        if !(kind.ends_with("Task")
+            || matches!(kind.as_str(), "task" | "callActivity" | "subProcess"))
+            || flow_scope(host_id)? != flow_scope(event_id)?
+        {
+            return Err(error(
+                "boundary events must attach to an activity in the same process",
+            ));
         }
-    }
-    if visited != pending.len() {
-        return Err(error(
-            "left-to-right reflow currently requires an acyclic process",
-        ));
     }
     // The engine owns geometry. The service still validates collaboration scope
     // independently: library output must never legitimize invalid BPMN semantics.
     for flow in list.iter().filter(|t| local(t) == "sequenceFlow") {
-        let source = attribute(flow, "sourceRef").unwrap();
-        let target = attribute(flow, "targetRef").unwrap();
-        if super::sequence_process(xml, source)? != super::sequence_process(xml, target)? {
+        let source = attribute(flow, "sourceRef").ok_or_else(|| error("flow source missing"))?;
+        let target = attribute(flow, "targetRef").ok_or_else(|| error("flow target missing"))?;
+        super::sequence_process(xml, source)?;
+        super::sequence_process(xml, target)?;
+        if flow_scope(source)? != flow_scope(target)? {
             return Err(error("sequence edges cannot cross pools"));
         }
     }
@@ -851,6 +839,142 @@ pub(super) fn reflow(xml: &str) -> Result<String> {
 mod tests {
     use super::*;
     #[test]
+    fn reflow_supports_nested_subprocesses_and_boundary_attachments() {
+        for expanded in [true, false] {
+            let mut original = fixture().replace(
+                "<bpmn:task id=\"Obstacle\" name=\"Activity\" ssw:implementationStatus=\"closed\"/>",
+                r#"<bpmn:subProcess id="Obstacle" name="Activity" ssw:implementationStatus="closed"><bpmn:subProcess id="Nested"><bpmn:startEvent id="InnerStart"/><bpmn:task id="InnerTask"/><bpmn:endEvent id="InnerEnd"/><bpmn:sequenceFlow id="InnerFlow" sourceRef="InnerStart" targetRef="InnerTask"/><bpmn:sequenceFlow id="InnerFlow2" sourceRef="InnerTask" targetRef="InnerEnd"/></bpmn:subProcess></bpmn:subProcess><bpmn:boundaryEvent id="Timeout" attachedToRef="Obstacle" cancelActivity="false"><bpmn:timerEventDefinition/></bpmn:boundaryEvent><bpmn:sequenceFlow id="TimeoutFlow" sourceRef="Timeout" targetRef="End"/>"#,
+            ).replace("bpmnElement=\"Obstacle\">", &format!("bpmnElement=\"Obstacle\" isExpanded=\"{expanded}\">"));
+            let shape = |id: &str| {
+                format!(
+                    r#"<bpmndi:BPMNShape id="Shape_{id}" bpmnElement="{id}" isExpanded="{expanded}"><dc:Bounds x="250" y="100" width="100" height="80"/></bpmndi:BPMNShape>"#
+                )
+            };
+            let edge = |id: &str| {
+                format!(
+                    r#"<bpmndi:BPMNEdge id="Edge_{id}" bpmnElement="{id}"><di:waypoint x="100" y="140"/><di:waypoint x="500" y="140"/></bpmndi:BPMNEdge>"#
+                )
+            };
+            let mut di = String::new();
+            for id in ["Nested", "InnerStart", "InnerTask", "InnerEnd", "Timeout"] {
+                di += &shape(id);
+            }
+            for id in ["InnerFlow", "InnerFlow2", "TimeoutFlow"] {
+                di += &edge(id);
+            }
+            original = original.replace("</bpmndi:BPMNPlane>", &(di + "</bpmndi:BPMNPlane>"));
+            let output = reflow(&original).unwrap();
+            assert_eq!(
+                original.split("<bpmndi:BPMNDiagram").next(),
+                output.split("<bpmndi:BPMNDiagram").next()
+            );
+            assert_eq!(output, reflow(&output).unwrap());
+            if expanded {
+                let (x, y, w, h) = super::super::bounds(&output, "Obstacle").unwrap();
+                let (cx, cy, cw, ch) = super::super::bounds(&output, "InnerTask").unwrap();
+                assert!(cx >= x && cy >= y && cx + cw <= x + w && cy + ch <= y + h);
+            }
+            let (x, y, w, h) = super::super::bounds(&output, "Obstacle").unwrap();
+            let (bx, by, bw, bh) = super::super::bounds(&output, "Timeout").unwrap();
+            assert!(bx + bw > x && bx < x + w && by + bh > y && by < y + h);
+        }
+    }
+    fn assert_reflow_preserves_and_routes(original: &str) -> String {
+        let output = reflow(original).unwrap();
+        assert_eq!(
+            original.split("<bpmndi:BPMNDiagram").next(),
+            output.split("<bpmndi:BPMNDiagram").next()
+        );
+        assert_eq!(output, reflow(&output).unwrap());
+        let list = tags(&output).unwrap();
+        for edge in list.iter().filter(|t| t.name.ends_with("BPMNEdge")) {
+            let points: Vec<_> = list
+                .iter()
+                .filter(|t| {
+                    t.start > edge.start && t.end < edge.end && t.name.ends_with("waypoint")
+                })
+                .map(|t| Point {
+                    x: number(t, "x").unwrap(),
+                    y: number(t, "y").unwrap(),
+                })
+                .collect();
+            assert!(points.len() >= 2);
+            assert!(points.windows(2).any(|p| p[0] != p[1]));
+            for pair in points.windows(2) {
+                assert!(pair[0].x == pair[1].x || pair[0].y == pair[1].y);
+            }
+        }
+        output
+    }
+
+    #[test]
+    fn reflow_supports_lanes_nested_lanes_and_feedback() {
+        for nested in [false, true] {
+            let mut original = reflow_fixture();
+            let lane_a = r#"<bpmn:lane id="LaneA" name="Intake"><bpmn:flowNodeRef>Start</bpmn:flowNodeRef><bpmn:flowNodeRef>Gate</bpmn:flowNodeRef></bpmn:lane>"#;
+            let lanes = format!(
+                r#"<bpmn:laneSet id="Lanes">{lane_a}<bpmn:lane id="LaneB" name="Fulfillment"><bpmn:flowNodeRef>Obstacle</bpmn:flowNodeRef><bpmn:flowNodeRef>End</bpmn:flowNodeRef></bpmn:lane></bpmn:laneSet>"#
+            );
+            let lanes = if nested {
+                format!(
+                    r#"<bpmn:laneSet id="OuterLanes"><bpmn:lane id="ParentLane" name="Operations">{}</bpmn:lane></bpmn:laneSet>"#,
+                    lanes.replace("laneSet", "childLaneSet")
+                )
+            } else {
+                lanes
+            };
+            original = original.replace(
+                "<bpmn:process id=\"Process\">",
+                &("<bpmn:process id=\"Process\">".to_string() + &lanes),
+            );
+            let mut di = String::new();
+            for id in if nested {
+                vec!["LaneA", "LaneB", "ParentLane"]
+            } else {
+                vec!["LaneA", "LaneB"]
+            } {
+                di += &format!(
+                    r#"<bpmndi:BPMNShape id="Shape_{id}" bpmnElement="{id}" isHorizontal="false"><dc:Bounds x="40" y="40" width="900" height="400"/></bpmndi:BPMNShape>"#
+                );
+            }
+            original = original.replace("</bpmndi:BPMNPlane>", &(di + "</bpmndi:BPMNPlane>"));
+            // The return flow crosses lane boundaries.
+            original = original.replace("</bpmn:process>", r#"<bpmn:sequenceFlow id="Return" sourceRef="Obstacle" targetRef="Gate"/></bpmn:process>"#)
+                .replace("</bpmndi:BPMNPlane>", r#"<bpmndi:BPMNEdge id="Edge_Return" bpmnElement="Return"><di:waypoint x="300" y="100"/><di:waypoint x="500" y="100"/></bpmndi:BPMNEdge></bpmndi:BPMNPlane>"#)
+                .replace("sourceRef=\"Gate\" targetRef=\"End\"", "sourceRef=\"Gate\" targetRef=\"Obstacle\"");
+            let output = assert_reflow_preserves_and_routes(&original);
+            for (lane, members) in [
+                ("LaneA", vec!["Start", "Gate"]),
+                ("LaneB", vec!["Obstacle", "End"]),
+            ] {
+                let (x, y, w, h) = super::super::bounds(&output, lane).unwrap();
+                for member in members {
+                    let (mx, my, mw, mh) = super::super::bounds(&output, member).unwrap();
+                    assert!(
+                        mx >= x && my >= y && mx + mw <= x + w && my + mh <= y + h,
+                        "{member} outside {lane}"
+                    );
+                }
+                let list = tags(&output).unwrap();
+                let shape = list
+                    .iter()
+                    .find(|t| {
+                        t.name.ends_with("BPMNShape") && attribute(t, "bpmnElement") == Some(lane)
+                    })
+                    .unwrap();
+                assert_eq!(attribute(shape, "isHorizontal"), Some("true"));
+            }
+        }
+    }
+
+    #[test]
+    fn reflow_supports_activity_self_loops() {
+        let original = fixture().replace("</bpmn:process>", r#"<bpmn:sequenceFlow id="Retry" sourceRef="Obstacle" targetRef="Obstacle"/></bpmn:process>"#)
+            .replace("</bpmndi:BPMNPlane>", r#"<bpmndi:BPMNEdge id="Edge_Retry" bpmnElement="Retry"><di:waypoint x="300" y="100"/><di:waypoint x="300" y="200"/></bpmndi:BPMNEdge></bpmndi:BPMNPlane>"#);
+        assert_reflow_preserves_and_routes(&original);
+    }
+
+    #[test]
     fn collaboration_layout_preserves_every_pool_and_message_flow() {
         let original = collaboration_fixture();
         let output = reflow(&original).unwrap();
@@ -953,8 +1077,142 @@ mod tests {
             "sourceRef=\"Gate\" targetRef=\"End\"",
             "sourceRef=\"Gate\" targetRef=\"Start\"",
         );
-        assert!(reflow(&cyclic).is_err());
+        let output = reflow(&cyclic).unwrap();
+        assert_eq!(output, reflow(&output).unwrap());
     }
+    #[test]
+    fn reflow_preserves_attached_error_events_and_rejection_paths() {
+        let original = boundary_fixture();
+        let output = reflow(&original).unwrap();
+        assert_eq!(
+            original.split("<bpmndi:BPMNDiagram").next(),
+            output.split("<bpmndi:BPMNDiagram").next()
+        );
+        let original_tags = tags(&original).unwrap();
+        let output_tags = tags(&output).unwrap();
+        for tag in original_tags
+            .iter()
+            .filter(|tag| tag.name.ends_with("BPMNShape") || tag.name.ends_with("BPMNEdge"))
+        {
+            let result = find(&output_tags, tag.id.as_deref().unwrap()).unwrap();
+            assert_eq!(
+                attribute(tag, "bpmnElement"),
+                attribute(result, "bpmnElement")
+            );
+        }
+        for index in 1..=5 {
+            let host = format!("Host{index}");
+            let event = format!("Error{index}");
+            let (hx, hy, hw, hh) = super::super::bounds(&output, &host).unwrap();
+            let (x, y, w, h) = super::super::bounds(&output, &event).unwrap();
+            assert_eq!((w, h), (36., 36.));
+            let (cx, cy) = (x + w / 2., y + h / 2.);
+            let on_horizontal_border = (hx..=hx + hw).contains(&cx) && (cy == hy || cy == hy + hh);
+            let on_vertical_border = (hy..=hy + hh).contains(&cy) && (cx == hx || cx == hx + hw);
+            assert!(
+                on_horizontal_border || on_vertical_border,
+                "{event} must dock to {host}"
+            );
+
+            let edge = find(&output_tags, &format!("Edge_Failure{index}")).unwrap();
+            let points: Vec<_> = output_tags
+                .iter()
+                .filter(|tag| {
+                    edge.open_end <= tag.start
+                        && tag.end <= edge.close_start
+                        && tag.name.ends_with("waypoint")
+                })
+                .map(|tag| (number(tag, "x").unwrap(), number(tag, "y").unwrap()))
+                .collect();
+            let (start_x, start_y) = points[0];
+            assert!(points.len() >= 2 && points[0] != *points.last().unwrap());
+            assert!((x..=x + w).contains(&start_x) && (y..=y + h).contains(&start_y));
+        }
+        assert_eq!(output, reflow(&output).unwrap());
+    }
+
+    #[test]
+    fn reflow_rejects_invalid_boundary_attachments_and_supports_feedback_paths() {
+        let original = boundary_fixture();
+        let invalid = original.replace("attachedToRef=\"Host1\"", "attachedToRef=\"Missing\"");
+        assert!(
+            reflow(&invalid)
+                .unwrap_err()
+                .to_string()
+                .contains("missing activity")
+        );
+        let invalid = original.replace("attachedToRef=\"Host1\"", "attachedToRef=\"Start\"");
+        assert!(
+            reflow(&invalid)
+                .unwrap_err()
+                .to_string()
+                .contains("attach to an activity")
+        );
+        let cross_process = original.replace(
+            "<bpmndi:BPMNDiagram",
+            r#"<bpmn:process id="OtherProcess"><bpmn:task id="ForeignHost"/></bpmn:process><bpmndi:BPMNDiagram"#,
+        ).replace("attachedToRef=\"Host1\"", "attachedToRef=\"ForeignHost\"");
+        assert!(
+            reflow(&cross_process)
+                .unwrap_err()
+                .to_string()
+                .contains("same process")
+        );
+        let cyclic = original.replace(
+            "sourceRef=\"Error3\" targetRef=\"Reject\"",
+            "sourceRef=\"Error3\" targetRef=\"Host2\"",
+        );
+        let output = reflow(&cyclic).unwrap();
+        assert_eq!(
+            cyclic.split("<bpmndi:BPMNDiagram").next(),
+            output.split("<bpmndi:BPMNDiagram").next()
+        );
+        assert_eq!(output, reflow(&output).unwrap());
+    }
+
+    fn boundary_fixture() -> String {
+        let base = reflow_fixture();
+        let mut process = String::from(
+            r#"<bpmn:startEvent id="Start"/><bpmn:endEvent id="End"/><bpmn:endEvent id="Reject" name="Rejected"/>"#,
+        );
+        let mut shapes = vec!["Start".to_string(), "End".into(), "Reject".into()];
+        let mut flows = Vec::new();
+        let mut previous = "Start".to_string();
+        for index in 1..=5 {
+            let host = format!("Host{index}");
+            let event = format!("Error{index}");
+            process += &format!(
+                r#"<bpmn:task id="{host}" name="Step {index}" ssw:implementationStatus="closed"/><bpmn:boundaryEvent id="{event}" name="Step {index} failed" attachedToRef="{host}" cancelActivity="true"><bpmn:errorEventDefinition id="Definition{index}" errorRef="ErrorCode"/></bpmn:boundaryEvent>"#
+            );
+            flows.push((format!("Forward{index}"), previous, host.clone()));
+            flows.push((format!("Failure{index}"), event.clone(), "Reject".into()));
+            previous = host.clone();
+            shapes.extend([host, event]);
+        }
+        flows.push(("Success".into(), previous, "End".into()));
+        for (id, source, target) in &flows {
+            process += &format!(
+                r#"<bpmn:sequenceFlow id="{id}" sourceRef="{source}" targetRef="{target}"/>"#
+            );
+        }
+        let mut diagram = String::new();
+        shapes.push("Pool".into());
+        for id in shapes {
+            diagram += &format!(
+                r#"<bpmndi:BPMNShape id="Shape_{id}" bpmnElement="{id}"><dc:Bounds x="0" y="0" width="100" height="80"/></bpmndi:BPMNShape>"#
+            );
+        }
+        for (id, _, _) in flows {
+            diagram += &format!(
+                r#"<bpmndi:BPMNEdge id="Edge_{id}" bpmnElement="{id}"><di:waypoint x="0" y="0"/><di:waypoint x="100" y="0"/></bpmndi:BPMNEdge>"#
+            );
+        }
+        let (definitions, _) = base.split_once("<bpmn:process").unwrap();
+        format!(
+            r#"{definitions}<bpmn:error id="ErrorCode" errorCode="REJECTED"/><bpmn:process id="Process">{process}</bpmn:process><bpmndi:BPMNDiagram id="Diagram"><bpmndi:BPMNPlane id="Plane" bpmnElement="Collaboration">{diagram}</bpmndi:BPMNPlane></bpmndi:BPMNDiagram></bpmn:definitions>"#
+        )
+    }
+
     #[test]
     fn automatic_routes_avoid_shapes_and_dock_on_cardinal_extrema() {
         let a = Rect {

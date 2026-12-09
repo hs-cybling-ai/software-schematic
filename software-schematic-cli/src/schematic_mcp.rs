@@ -41,12 +41,19 @@ use tokio::sync::{Mutex, RwLock};
 // can exceed transport limits even though current session/task data is small.
 // Filter only this cloned read view; the durable store and complete history stay
 // unchanged. Connected workers remain visible even while idle.
-fn compact_live_session_response(mut state: crate::live_sessions::LiveState) -> crate::live_sessions::LiveState {
-    let current: std::collections::BTreeSet<_> = state.sessions.values()
+fn compact_live_session_response(
+    mut state: crate::live_sessions::LiveState,
+) -> crate::live_sessions::LiveState {
+    let current: std::collections::BTreeSet<_> = state
+        .sessions
+        .values()
         .flat_map(|session| session.tasks.values())
         .filter_map(|task| task.attempt.as_ref())
-        .map(|attempt| attempt.worker_id.clone()).collect();
-    state.workers.retain(|id, _| !id.starts_with("ssw-native-") || current.contains(id));
+        .map(|attempt| attempt.worker_id.clone())
+        .collect();
+    state
+        .workers
+        .retain(|id, _| !id.starts_with("ssw-native-") || current.contains(id));
     state
 }
 
@@ -1245,7 +1252,7 @@ impl SchematicMcp {
     }
 
     #[tool(
-        description = "Preview/apply typed chat design updates with no browser or web click. First use apply:false with scopeChanges keyed by canonical node reference, each containing concise human design-language behavior changes. Return an outline grouped by node names, never show IDs/revisions/paths/technical jargon in the developer approval. The preview also returns internal document revisions and document revisions; after developer authorization of that named-node outline in chat, use apply:true with those expectedRevisions. Update node labels/Markdown, open/close or remove nodes, create a linked BPMN process from a business-model anchor with named system pool/configuration/steps/flows, add system pools and BPMN tasks, or connect flows. Use addBpmnElement for typed tasks/events/gateways and connectBpmnEdge for sequence/message flows. BPMN process creation and structural node/pool/edge additions or removals automatically require bpmn-auto-layout once per affected diagram before both preview and apply; no separate reset call is needed. The service preserves authored semantic content and attached Markdown during layout. Pools and message flows use collaboration-aware layout; sequence flows remain inside their process, message endpoints must be activities/events/pools in different pools of the same collaboration, and the engine chooses all pool bounds, routes, docking and label geometry. Unsupported diagrams or unavailable/failed engines reject the whole structural transaction before saving; never fall back to custom geometry. Label/Markdown/status-only updates preserve layout. resetBpmnLayout takes diagramRef and optional reflow:true to use bpmn-auto-layout (requires Node.js 22.12+) to automatically arrange flat acyclic processes and collaborations with multiple pools and message flows, retaining empty/black-box pools and fitting each container; without reflow preserve node centers. Restore default 36px event and 50px gateway sizes, preserve centers and semantic content, and automatically route/dock saved edges without caller geometry. Layout-only resets do not reopen nodes or bind build tasks. All design writes must use this MCP tool; never edit files directly as a fallback. Applied success requires liveModelVerified:true after published revisions match saved revisions. Read the current live model back before reporting completion. Saved edits reopen nodes for evaluation. No raw XML input."
+        description = "Preview/apply typed chat design updates with no browser or web click. First use apply:false with scopeChanges keyed by canonical node reference, each containing concise human design-language behavior changes. Return an outline grouped by node names, never show IDs/revisions/paths/technical jargon in the developer approval. The preview also returns internal document revisions and document revisions; after developer authorization of that named-node outline in chat, use apply:true with those expectedRevisions. Update node labels/Markdown, open/close or remove nodes, create a linked BPMN process from a business-model anchor with named system pool/configuration/steps/flows, add system pools and BPMN tasks, or connect flows. Use addBpmnElement for typed tasks/events/gateways and connectBpmnEdge for sequence/message flows. BPMN process creation and structural node/pool/edge additions or removals automatically require bpmn-auto-layout once per affected diagram before both preview and apply; no separate reset call is needed. The service preserves authored semantic content and attached Markdown during layout. Pools and message flows use collaboration-aware layout; sequence flows remain inside their process, message endpoints must be activities/events/pools in different pools of the same collaboration, and the engine chooses all pool bounds, routes, docking and label geometry. Unsupported diagrams or unavailable/failed engines reject the whole structural transaction before saving; never fall back to custom geometry. Label/Markdown/status-only updates preserve layout. resetBpmnLayout takes diagramRef and optional reflow:true to use bpmn-auto-layout (requires Node.js 22.12+) to automatically arrange processes and collaborations with lanes, nested lanes, expanded/collapsed subprocesses, feedback cycles, self-loops, multiple pools and message flows, retaining empty/black-box pools, docking boundary events on their host activities, and fitting each container; without reflow preserve node centers. Restore default 36px event and 50px gateway sizes, preserve centers and semantic content, and automatically route/dock saved edges without caller geometry. Layout-only resets do not reopen nodes or bind build tasks. All design writes must use this MCP tool; never edit files directly as a fallback. Applied success requires liveModelVerified:true after published revisions match saved revisions. Read the current live model back before reporting completion. Saved edits reopen nodes for evaluation. No raw XML input."
     )]
     async fn edit_live_design(
         &self,
@@ -1311,7 +1318,12 @@ impl SchematicMcp {
     async fn get_live_sessions(
         &self,
     ) -> std::result::Result<Json<crate::live_sessions::LiveState>, String> {
-        self.workflow_backend().await?.live_state().await.map(compact_live_session_response).map(Json)
+        self.workflow_backend()
+            .await?
+            .live_state()
+            .await
+            .map(compact_live_session_response)
+            .map(Json)
     }
 
     #[tool(
@@ -2102,25 +2114,81 @@ mod tests {
     #[test]
     fn live_session_response_keeps_tasks_and_history_without_idle_native_worker_payload() {
         use crate::live_sessions::{Command, Store, Worker};
-        let dir=tempdir().unwrap();
-        let mut store=Store::open(dir.path(), "transport-test").unwrap();
-        let opened=store.command(Command::Open{chat_id:"chat".into(),name:"Build".into(),goal:"Keep original fixture".into()}).unwrap();
-        let session=opened["sessionId"].as_str().unwrap().to_string();
-        store.command(Command::AddGoal{session_id:session.clone(),goal:"Run full storage E2E".into()}).unwrap();
-        let task=store.command(Command::AddGoalTask{session_id:session.clone(),scope_of_change:"run".into(),description:"Run documented test".into(),system_refs:vec![],depends_on:vec![]}).unwrap();
-        store.command(Command::RegisterWorker{worker_id:"ssw-native-current".into(),provider:"codex".into(),capacity:1,remote:false}).unwrap();
-        store.command(Command::Claim{session_id:session,worker_id:"ssw-native-current".into(),task_id:Some(task["taskId"].as_str().unwrap().into()),scope_ref:None}).unwrap();
-        for id in (0..1000).map(|i|format!("ssw-native-idle-{i}")).chain(["connected-idle".to_string()]) {
-            store.state.workers.insert(id.clone(),Worker{reasoning_effort:"low".into(),id,provider:"codex".into(),capacity:1,remote:false,last_contact:0});
+        let dir = tempdir().unwrap();
+        let mut store = Store::open(dir.path(), "transport-test").unwrap();
+        let opened = store
+            .command(Command::Open {
+                chat_id: "chat".into(),
+                name: "Build".into(),
+                goal: "Keep original fixture".into(),
+            })
+            .unwrap();
+        let session = opened["sessionId"].as_str().unwrap().to_string();
+        store
+            .command(Command::AddGoal {
+                session_id: session.clone(),
+                goal: "Run full storage E2E".into(),
+            })
+            .unwrap();
+        let task = store
+            .command(Command::AddGoalTask {
+                session_id: session.clone(),
+                scope_of_change: "run".into(),
+                description: "Run documented test".into(),
+                system_refs: vec![],
+                depends_on: vec![],
+            })
+            .unwrap();
+        store
+            .command(Command::RegisterWorker {
+                worker_id: "ssw-native-current".into(),
+                provider: "codex".into(),
+                capacity: 1,
+                remote: false,
+            })
+            .unwrap();
+        store
+            .command(Command::Claim {
+                session_id: session,
+                worker_id: "ssw-native-current".into(),
+                task_id: Some(task["taskId"].as_str().unwrap().into()),
+                scope_ref: None,
+            })
+            .unwrap();
+        for id in (0..1000)
+            .map(|i| format!("ssw-native-idle-{i}"))
+            .chain(["connected-idle".to_string()])
+        {
+            store.state.workers.insert(
+                id.clone(),
+                Worker {
+                    reasoning_effort: "low".into(),
+                    id,
+                    provider: "codex".into(),
+                    capacity: 1,
+                    remote: false,
+                    last_contact: 0,
+                },
+            );
         }
-        let original=serde_json::to_value(&store.state).unwrap();
-        let view=compact_live_session_response(store.state.clone());
-        assert_eq!(view.workers.len(),2);
+        let original = serde_json::to_value(&store.state).unwrap();
+        let view = compact_live_session_response(store.state.clone());
+        assert_eq!(view.workers.len(), 2);
         assert!(view.workers.contains_key("ssw-native-current"));
         assert!(view.workers.contains_key("connected-idle"));
-        assert_eq!(serde_json::to_value(&view.sessions).unwrap(),original["sessions"]);
-        assert_eq!(serde_json::to_value(&store.state).unwrap(),original,"read filtering must never mutate durable history");
-        assert!(serde_json::to_vec(&view).unwrap().len()<serde_json::to_vec(&store.state).unwrap().len()/2);
+        assert_eq!(
+            serde_json::to_value(&view.sessions).unwrap(),
+            original["sessions"]
+        );
+        assert_eq!(
+            serde_json::to_value(&store.state).unwrap(),
+            original,
+            "read filtering must never mutate durable history"
+        );
+        assert!(
+            serde_json::to_vec(&view).unwrap().len()
+                < serde_json::to_vec(&store.state).unwrap().len() / 2
+        );
     }
 
     #[derive(Default)]
@@ -2469,8 +2537,16 @@ mod tests {
                 .features
                 .contains(&"guidedDesignWorkspace".into())
         );
-        assert!(capabilities.features.contains(&"automaticBpmnLayout".into()));
-        assert!(capabilities.features.contains(&"bpmnCollaborationLayout".into()));
+        assert!(
+            capabilities
+                .features
+                .contains(&"automaticBpmnLayout".into())
+        );
+        assert!(
+            capabilities
+                .features
+                .contains(&"bpmnCollaborationLayout".into())
+        );
         let open_tool = server
             .tool_router
             .list_all()
