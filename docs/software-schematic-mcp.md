@@ -48,3 +48,5 @@ stdio transport cannot become an HTTP connection in place.
 The legacy `ssw mcp` command remains available for older clients, but generated
 Codex configuration does not use it. Interrupted mutations must never be replayed
 automatically; read the current model and revisions before retrying a saved edit.
+
+Use `control_live_session` with `action: "deleteQuestion"`, `sessionId`, and `questionId` to remove an obsolete question and its answer-publication tracking. This is idempotent and does not publish or undo documentation, complete tasks, or clear their blockers. The task panel exposes Delete question and Manage questions, including records linked to completed or cancelled tasks. Reanalyze blocked tasks explicitly when appropriate.

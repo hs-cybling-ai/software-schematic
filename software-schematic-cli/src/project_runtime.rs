@@ -1,3 +1,5 @@
+#[path = "answer_publication.rs"]
+mod answer_publication;
 use crate::{
     AppState, Error, Result,
     delivery_protocol::{
@@ -2525,6 +2527,7 @@ pub struct ProjectRuntime {
     pub graph: SchematicMcp,
     workflows: Arc<Mutex<WorkflowStore>>,
     live: Arc<Mutex<crate::live_sessions::Store>>,
+    answer_publication_lock: Arc<Mutex<()>>,
     native_builders: Arc<Mutex<crate::native_builders::NativeBuilders>>,
     native_provider: Arc<OnceLock<Option<String>>>,
     session: Arc<RwLock<Option<BrowserSession>>>,
@@ -2563,6 +2566,7 @@ impl ProjectRuntime {
             graph,
             workflows: Arc::new(Mutex::new(workflows)),
             live: Arc::new(Mutex::new(live)),
+            answer_publication_lock: Arc::new(Mutex::new(())),
             native_builders: Arc::new(
                 Mutex::new(crate::native_builders::NativeBuilders::default()),
             ),
@@ -2609,6 +2613,14 @@ impl ProjectRuntime {
         &self,
         command: crate::live_sessions::Command,
     ) -> Result<serde_json::Value> {
+        if let crate::live_sessions::Command::Answer {
+            session_id,
+            question_id,
+            answer,
+        } = &command
+        {
+            return Box::pin(self.answer_and_publish(session_id, question_id, answer)).await;
+        }
         let (nodes, scopes) = self.graph.live_inventory().await;
         let mut store = self.live.lock().await;
         store.reconcile(nodes.clone(), &scopes)?;

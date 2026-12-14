@@ -28,4 +28,29 @@ describe('live goal task linkage', () => {
     expect(statusFor(tab, sponsor)).toBe('closed');
     expect(markers.get('Sponsor')).toBe('node-status-closed');
   });
+  it('rolls descendant work up across diagrams and clears markers when work closes or disconnects', () => {
+    const elements = [{ id: 'Root' }, { id: 'Other' }], markers = new Map();
+    const tab = { path: 'main.cmmn', nodeStatuses: new Map(), adapter: { isStatusEligible: () => true, elementStatus: () => 'closed', elementLabel: e => e.id }, modeler: { get: service => service === 'canvas' ? { removeMarker() {}, addMarker(e, marker) { markers.set(e.id, marker); } } : { getAll: () => elements, getGraphics: () => null } } };
+    const live = state();
+    live.nodes.pool.status = 'open';
+    live.nodes.root = { status: 'closed', input: { diagram: 'main.cmmn', sourceId: 'Root' } };
+    live.nodes.other = { status: 'closed', input: { diagram: 'main.cmmn', sourceId: 'Other' } };
+    live.scopeMembers = { root: ['root', 'middle', 'pool'], other: ['other'] };
+    refreshExecutingNodes(tab, live, 100);
+    expect(markers.get('Root')).toBe('node-status-in-progress');
+    expect(markers.get('Other')).toBeUndefined();
+    expect(statusFor(tab, elements[1])).toBe('closed');
+    expect(live.nodes.root.status).toBe('closed');
+    expect(tab.nodeStatuses.size).toBe(0);
+    // An expired execution falls back to green while descendant work remains open.
+    refreshExecutingNodes(tab, live, 201);
+    expect(markers.get('Root')).toBe('node-status-open');
+    live.nodes.pool.status = 'closed';
+    refreshExecutingNodes(tab, live, 201);
+    expect(markers.get('Root')).toBe('node-status-closed');
+    refreshExecutingNodes(tab, live, 100);
+    refreshExecutingNodes(tab, null, 100);
+    expect(markers.get('Root')).toBe('node-status-closed');
+  });
+
 });

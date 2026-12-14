@@ -125,6 +125,18 @@ pub struct Question {
     pub text: String,
     pub answer: Option<String>,
 }
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AnswerPublication {
+    pub documents: Vec<crate::delivery_protocol::DocumentRevision>,
+    pub input_fingerprint: String,
+    pub error: Option<String>,
+}
+impl AnswerPublication {
+    pub fn verified(&self) -> bool {
+        self.error.is_none() && !self.documents.is_empty()
+    }
+}
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum GoalStatus {
@@ -167,8 +179,22 @@ pub struct Session {
     pub revision: u64,
     pub tasks: BTreeMap<String, Task>,
     pub questions: BTreeMap<String, Question>,
+    #[serde(default)]
+    pub blocked_inputs: BTreeMap<String, String>,
+    #[serde(default)]
+    pub answer_publications: BTreeMap<String, AnswerPublication>,
 }
 impl Session {
+    pub fn awaiting_answer_documentation(&self, task: &Task) -> bool {
+        self.questions.values().any(|q| {
+            q.answer.is_some()
+                && (q.task_id == task.id || q.node_ref.is_some() && q.node_ref == task.node_ref)
+                && !self
+                    .answer_publications
+                    .get(&q.id)
+                    .is_some_and(|p| p.verified())
+        })
+    }
     pub fn has_active_goals(&self) -> bool {
         self.goals.iter().any(|g| g.status == GoalStatus::Active)
     }
@@ -251,6 +277,8 @@ pub struct TaskDecision {
     pub task_id: String,
     pub valid: bool,
     pub description: Option<String>,
+    #[serde(default)]
+    pub depends_on: Option<Vec<String>>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -316,6 +344,9 @@ pub enum Command {
         decisions: Vec<TaskDecision>,
         additions: Vec<ScopedTask>,
     },
+    ReanalyzeBlocked {
+        session_id: String,
+    },
     RegisterWorker {
         worker_id: String,
         provider: String,
@@ -355,6 +386,11 @@ pub enum Command {
         task_id: String,
         attempt_id: String,
         question: String,
+    },
+    /// Remove an obsolete question without answering or publishing documentation.
+    DeleteQuestion {
+        session_id: String,
+        question_id: String,
     },
     Answer {
         session_id: String,
@@ -400,6 +436,14 @@ impl Store {
             return Err(fail("live workflow project/protocol mismatch"));
         }
         for session in state.sessions.values_mut() {
+            // One migration analysis for legacy blockers; subsequent restarts use persisted inputs.
+            for task in session
+                .tasks
+                .values()
+                .filter(|t| t.state == TaskState::Blocked)
+            {
+                session.blocked_inputs.entry(task.id.clone()).or_default();
+            }
             session.migrate_goal();
             session.arm_execution();
             session.native_process_count = 0;
@@ -473,6 +517,8 @@ impl Store {
                     revision: 0,
                     tasks: BTreeMap::new(),
                     questions: BTreeMap::new(),
+                    blocked_inputs: BTreeMap::new(),
+                    answer_publications: BTreeMap::new(),
                 });
                 if !s.scopes.contains(&record.manifest.scope_ref) {
                     s.scopes.push(record.manifest.scope_ref);
@@ -562,6 +608,7 @@ impl LiveState {
             }
         }
         self.retire_inactive_workers(time);
+        self.reanalyze_changed_prerequisites();
         for (id, node) in &mut self.nodes {
             if node.status == NodeStatus::Closed {
                 continue;
@@ -747,6 +794,234 @@ impl LiveState {
         }
         self.refresh_statuses();
     }
+    fn prerequisite_inputs(&self, session: &Session, task: &Task, source_progress: &str) -> String {
+        let mut seen = std::collections::BTreeSet::new();
+        let mut pending = task.depends_on.clone();
+        let mut dependencies = BTreeMap::new();
+        while let Some(id) = pending.pop() {
+            if !seen.insert(id.clone()) {
+                continue;
+            }
+            let dependency = session.tasks.get(&id);
+            if let Some(dependency) = dependency {
+                pending.extend(dependency.depends_on.clone());
+            }
+            dependencies.insert(
+                id,
+                dependency.map(|t| {
+                    (
+                        t.generation,
+                        t.state == TaskState::Complete,
+                        t.state == TaskState::Cancelled,
+                        t.evidence.len(),
+                    )
+                }),
+            );
+        }
+        let node = task.node_ref.as_ref().and_then(|id| self.nodes.get(id));
+        let input = serde_json::json!({
+            "dependencies": dependencies,
+            "definition": task.definition,
+            "node": node.map(|n| (&n.input.fingerprint, &n.input.linked_context)),
+            // Legacy tasks often recorded prerequisites only in prose. Actual source-producing
+            // progress in the project invalidates that assessment until edges are reconciled.
+            "sourceProgress": if task.depends_on.is_empty() { source_progress } else { "" },
+        });
+        identity(&[&input.to_string()])
+    }
+    fn reanalyze_changed_prerequisites(&mut self) {
+        let mut updates = vec![];
+        let progress: Vec<_> = self
+            .sessions
+            .values()
+            .flat_map(|s| s.tasks.values())
+            .filter(|t| t.purpose != "evaluate")
+            .flat_map(|t| {
+                t.evidence
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, e)| !e.changed_paths.is_empty())
+                    .map(move |(index, e)| (&t.id, index, &e.changed_paths))
+            })
+            .collect();
+        let source_progress = identity(&[&serde_json::to_string(&progress).unwrap()]);
+        for session in self.sessions.values() {
+            for task in session.tasks.values().filter(|t| {
+                t.state == TaskState::Blocked
+                    || t.state == TaskState::Pending
+                        && t.depends_on.iter().any(|id| {
+                            session
+                                .tasks
+                                .get(id)
+                                .is_none_or(|d| d.state == TaskState::Cancelled)
+                        })
+            }) {
+                let fingerprint = self.prerequisite_inputs(session, task, &source_progress);
+                let previous = session.blocked_inputs.get(&task.id);
+                let changed = previous.is_some_and(|saved| saved != &fingerprint);
+                let question = session.questions.values().any(|q| {
+                    q.task_id == task.id && q.generation == task.generation && q.answer.is_none()
+                });
+                let can_reanalyze = !session.awaiting_answer_documentation(task)
+                    && !session.paused
+                    && session.has_active_goals()
+                    && !question
+                    && task.node_ref.as_ref().is_some_and(|id| {
+                        self.nodes.get(id).is_some_and(|n| {
+                            n.status != NodeStatus::Closed && n.input.evaluation_eligible
+                        }) && self
+                            .node_owners
+                            .get(id)
+                            .is_none_or(|owner| owner == &session.id)
+                            && !session
+                                .tasks
+                                .values()
+                                .any(|t| t.node_ref.as_ref() == Some(id) && t.attempt.is_some())
+                            && !session.questions.values().any(|q| {
+                                q.answer.is_none()
+                                    && session.tasks.get(&q.task_id).is_some_and(|t| {
+                                        t.node_ref.as_ref() == Some(id)
+                                            && t.generation == q.generation
+                                            && !matches!(
+                                                t.state,
+                                                TaskState::Complete | TaskState::Cancelled
+                                            )
+                                    })
+                            })
+                    });
+                let can_retry_goal = !session.awaiting_answer_documentation(task)
+                    && !session.paused
+                    && session.has_active_goals()
+                    && !question
+                    && task.node_ref.is_none()
+                    && task.attempt.is_none()
+                    && task.depends_on.iter().all(|id| {
+                        session
+                            .tasks
+                            .get(id)
+                            .is_some_and(|d| d.state == TaskState::Complete)
+                    });
+                // Do not consume an invalidation while paused or while the owning node is busy.
+                if !changed || can_reanalyze || can_retry_goal {
+                    updates.push((
+                        session.id.clone(),
+                        task.id.clone(),
+                        fingerprint,
+                        (changed && can_reanalyze).then(|| task.node_ref.clone().unwrap()),
+                        changed && can_retry_goal,
+                    ));
+                }
+            }
+        }
+        let mut nodes: BTreeMap<String, std::collections::BTreeSet<String>> = BTreeMap::new();
+        for (session, task, fingerprint, node, retry_goal) in updates {
+            self.sessions
+                .get_mut(&session)
+                .unwrap()
+                .blocked_inputs
+                .insert(task.clone(), fingerprint);
+            if retry_goal {
+                let task = self
+                    .sessions
+                    .get_mut(&session)
+                    .unwrap()
+                    .tasks
+                    .get_mut(&task)
+                    .unwrap();
+                task.state = TaskState::Pending;
+                task.blocker = None;
+            }
+            if let Some(node) = node {
+                nodes.entry(session).or_default().insert(node);
+            }
+        }
+        for (session, nodes) in nodes {
+            let _ = self.queue_node_reanalysis(&session, nodes);
+        }
+    }
+    // Explicit recovery evaluates current source and contract before retrying implementation.
+    // Preserve evidence, completed work, running attempts and unanswered questions.
+    fn reanalyze_blocked(&mut self, session_id: &str) -> Result<usize> {
+        let session = self
+            .sessions
+            .get(session_id)
+            .ok_or_else(|| fail("session not found"))?;
+        let refs: std::collections::BTreeSet<_> = session
+            .tasks
+            .values()
+            .filter(|t| {
+                t.state == TaskState::Blocked
+                    || t.state == TaskState::Pending
+                        && t.depends_on.iter().any(|id| {
+                            session
+                                .tasks
+                                .get(id)
+                                .is_none_or(|d| d.state == TaskState::Cancelled)
+                        })
+            })
+            .filter_map(|t| t.node_ref.clone())
+            .filter(|id| {
+                self.node_owners
+                    .get(id)
+                    .is_none_or(|owner| owner == session_id)
+            })
+            .collect();
+        self.queue_node_reanalysis(session_id, refs)
+    }
+    fn queue_node_reanalysis(
+        &mut self,
+        session_id: &str,
+        refs: std::collections::BTreeSet<String>,
+    ) -> Result<usize> {
+        let mut queued = 0;
+        for id in refs {
+            let Some(node) = self
+                .nodes
+                .get_mut(&id)
+                .filter(|n| n.input.evaluation_eligible && n.status != NodeStatus::Closed)
+            else {
+                continue;
+            };
+            let generation = node.generation;
+            let label = node.input.label.clone();
+            let session = self.sessions.get_mut(session_id).unwrap();
+            // A node already being evaluated or implemented is left to its worker.
+            if session
+                .tasks
+                .values()
+                .any(|t| t.node_ref.as_deref() == Some(&id) && t.attempt.is_some())
+            {
+                continue;
+            }
+            for task in session.tasks.values_mut().filter(|t| {
+                t.node_ref.as_deref() == Some(&id)
+                    && t.purpose == "implement"
+                    && !matches!(t.state, TaskState::Complete | TaskState::Cancelled)
+            }) {
+                task.needs_evaluation = true;
+            }
+            let key = identity(&[&id, "evaluate-current-design"]);
+            if let Some(task) = session.tasks.get_mut(&key) {
+                if task.state == TaskState::Pending {
+                    continue;
+                }
+                task.state = TaskState::Pending;
+                task.generation = generation;
+                task.needs_evaluation = false;
+                task.blocker = None;
+                task.depends_on.clear();
+            } else {
+                session.tasks.insert(key.clone(), Task { id: key, node_ref: Some(id), goal_ref: None,
+                    system_refs: vec![], label, purpose: "evaluate".into(), scope_of_change: "evaluate-current-design".into(),
+                    definition: "Reanalyze blocked scopes against current source, published context and prior evidence; retain valid task IDs and reconcile obsolete dependencies".into(),
+                    needs_evaluation: false, generation, state: TaskState::Pending, depends_on: vec![],
+                    attempt: None, attempts: vec![], evidence: vec![], blocker: None });
+            }
+            session.revision += 1;
+            queued += 1;
+        }
+        Ok(queued)
+    }
     fn session(&mut self, id: &str) -> Result<&mut Session> {
         self.sessions
             .get_mut(id)
@@ -819,6 +1094,8 @@ impl LiveState {
                     revision: 0,
                     tasks: BTreeMap::new(),
                     questions: BTreeMap::new(),
+                    blocked_inputs: BTreeMap::new(),
+                    answer_publications: BTreeMap::new(),
                 });
                 s.name = name;
                 s.migrate_goal();
@@ -1005,6 +1282,8 @@ impl LiveState {
                     revision: 0,
                     tasks: BTreeMap::new(),
                     questions: BTreeMap::new(),
+                    blocked_inputs: BTreeMap::new(),
+                    answer_publications: BTreeMap::new(),
                 });
                 s.name = name;
                 if !s.scopes.contains(&scope_ref) {
@@ -1062,10 +1341,35 @@ impl LiveState {
                     return Err(fail("evaluate each existing scope of change exactly once"));
                 }
                 for decision in decisions {
+                    let unanswered = s.questions.values().any(|q| {
+                        q.task_id == decision.task_id
+                            && q.generation == generation
+                            && q.answer.is_none()
+                    });
+                    if let Some(dependencies) = &decision.depends_on {
+                        if dependencies.iter().any(|id| {
+                            id == &decision.task_id
+                                || !s
+                                    .tasks
+                                    .get(id)
+                                    .is_some_and(|t| t.state != TaskState::Cancelled)
+                        }) {
+                            return Err(fail(
+                                "replacement dependencies must be existing non-cancelled tasks other than itself",
+                            ));
+                        }
+                    }
                     let t = s.tasks.get_mut(&decision.task_id).unwrap();
                     t.needs_evaluation = false;
                     if decision.valid {
                         t.generation = generation;
+                        if t.state == TaskState::Blocked && !unanswered {
+                            t.state = TaskState::Pending;
+                            t.blocker = None;
+                        }
+                        if let Some(dependencies) = decision.depends_on {
+                            t.depends_on = dependencies;
+                        }
                         if let Some(description) = decision.description {
                             t.definition = description;
                         }
@@ -1145,6 +1449,10 @@ impl LiveState {
                 }
                 s.revision += 1;
                 serde_json::json!({"reconciled":true})
+            }
+            Command::ReanalyzeBlocked { session_id } => {
+                let queued = self.reanalyze_blocked(&session_id)?;
+                serde_json::json!({"reanalysisQueued": queued})
             }
             Command::RegisterWorker {
                 worker_id,
@@ -1294,6 +1602,7 @@ impl LiveState {
                     .values()
                     .find(|t| {
                         t.state == TaskState::Pending
+                            && !session.awaiting_answer_documentation(t)
                             && !t.needs_evaluation
                             && selected_task.is_none_or(|id| t.id == *id)
                             && selected_scope.is_none_or(|scope| {
@@ -1337,11 +1646,22 @@ impl LiveState {
                     let task = t.clone();
                     let goal = s.goal.clone();
                     let goals = s.goals.clone();
-                    let related_tasks:Vec<_>=s.tasks.values().filter(|related|related.node_ref==task.node_ref && related.node_ref.is_some() && related.purpose=="implement" && related.state!=TaskState::Cancelled).map(|related|serde_json::json!({"id":related.id,"purpose":related.purpose,"scopeOfChange":related.scope_of_change,"definition":related.definition,"state":related.state,"generation":related.generation,"needsEvaluation":related.needs_evaluation})).collect();
-                    let questions: Vec<_> = s
-                        .questions
+                    let related_tasks:Vec<_>=s.tasks.values().filter(|related|related.node_ref==task.node_ref && related.node_ref.is_some() && related.purpose=="implement" && related.state!=TaskState::Cancelled).map(|related|serde_json::json!({"id":related.id,"purpose":related.purpose,"scopeOfChange":related.scope_of_change,"definition":related.definition,"state":related.state,"generation":related.generation,"needsEvaluation":related.needs_evaluation,"dependsOn":related.depends_on,"blocker":related.blocker,"evidence":related.evidence})).collect();
+                    let questions: Vec<_> = self
+                        .sessions
                         .values()
-                        .filter(|q| q.task_id == task.id && q.generation == task.generation)
+                        .flat_map(|session| {
+                            session.questions.values().filter(|q| {
+                                if q.answer.is_some() {
+                                    q.node_ref.is_some() && q.node_ref == task.node_ref
+                                        || q.node_ref.is_none() && session.id == session_id
+                                } else {
+                                    session.id == session_id
+                                        && q.task_id == task.id
+                                        && q.generation == task.generation
+                                }
+                            })
+                        })
                         .cloned()
                         .collect();
                     let node = task
@@ -1441,6 +1761,11 @@ impl LiveState {
                 }
                 if outcome == "failed" {
                     t.blocker = Some(summary);
+                    self.sessions
+                        .get_mut(&session_id)
+                        .unwrap()
+                        .blocked_inputs
+                        .remove(&task_id);
                 }
                 serde_json::json!({"accepted":true})
             }
@@ -1453,6 +1778,28 @@ impl LiveState {
                 if question.trim().is_empty() {
                     return Err(fail("question is empty"));
                 }
+                let node_ref = self
+                    .current_task(&session_id, &task_id, &attempt_id)?
+                    .node_ref
+                    .clone();
+                let normalize = |text: &str| {
+                    text.split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                        .to_lowercase()
+                };
+                let saved_answer = self
+                    .sessions
+                    .values()
+                    .flat_map(|s| s.questions.values())
+                    .filter(|q| {
+                        q.answer.is_some()
+                            && q.node_ref.is_some()
+                            && q.node_ref == node_ref
+                            && normalize(&q.text) == normalize(&question)
+                    })
+                    .max_by_key(|q| q.generation)
+                    .and_then(|q| q.answer.clone());
                 let t = self.current_task(&session_id, &task_id, &attempt_id)?;
                 let generation = t.generation;
                 let node_ref = t.node_ref.clone();
@@ -1464,15 +1811,29 @@ impl LiveState {
                 self.session(&session_id)?
                     .questions
                     .entry(id.clone())
+                    .and_modify(|q| {
+                        if q.answer.is_none() {
+                            q.answer = saved_answer.clone();
+                        }
+                    })
                     .or_insert(Question {
                         id: id.clone(),
                         task_id,
                         node_ref,
                         generation,
                         text: question,
-                        answer: None,
+                        answer: saved_answer.clone(),
                     });
-                serde_json::json!({"questionId":id,"workerReleased":true})
+                serde_json::json!({"questionId":id,"workerReleased":true,"reusedAnswer":saved_answer.is_some()})
+            }
+            Command::DeleteQuestion {
+                session_id,
+                question_id,
+            } => {
+                let session = self.session(&session_id)?;
+                let deleted = session.questions.remove(&question_id).is_some();
+                session.answer_publications.remove(&question_id);
+                serde_json::json!({"deleted": deleted, "questionId": question_id})
             }
             Command::Answer {
                 session_id,
@@ -1491,19 +1852,26 @@ impl LiveState {
                     .tasks
                     .get_mut(&q.task_id)
                     .ok_or_else(|| fail("task removed"))?;
-                if t.generation != q.generation || t.state == TaskState::Cancelled {
-                    return Err(fail("question belongs to superseded design"));
-                }
                 if let Some(saved) = &q.answer {
                     if saved != &answer {
                         return Err(fail("question already answered"));
                     }
                 } else {
                     q.answer = Some(answer);
-                    t.blocker = None;
-                    t.state = TaskState::Pending;
                 }
-                serde_json::json!({"accepted":true})
+                if !s
+                    .answer_publications
+                    .get(&question_id)
+                    .is_some_and(|p| p.verified())
+                    && !matches!(t.state, TaskState::Complete | TaskState::Cancelled)
+                {
+                    t.blocker = Some(
+                        "Answer saved; waiting for verified schematic documentation publication"
+                            .into(),
+                    );
+                    t.state = TaskState::Blocked;
+                }
+                serde_json::json!({"accepted":true,"documentationPublished":s.answer_publications.get(&question_id).is_some_and(|p| p.verified())})
             }
             Command::AcknowledgeStop {
                 session_id,
@@ -1593,6 +1961,9 @@ impl LiveState {
                             .insert(scope, (self.sequence, session_id.clone()));
                     }
                 }
+                if running && task_id.is_none() && scope_ref.is_none() {
+                    self.reanalyze_blocked(&session_id)?;
+                }
                 let session = self.session(&session_id)?;
                 session.paused = paused;
                 if running {
@@ -1670,6 +2041,487 @@ mod tests {
             .unwrap();
         (dir, store, id)
     }
+    fn automatic_reanalysis_fixture() -> (tempfile::TempDir, Store, String, String) {
+        let (dir, mut store, session) = setup();
+        let evaluation = store.state.sessions[&session]
+            .tasks
+            .values()
+            .find(|t| t.node_ref.as_deref() == Some("A"))
+            .unwrap()
+            .id
+            .clone();
+        store
+            .transaction(|state| {
+                let tasks = &mut state.sessions.get_mut(&session).unwrap().tasks;
+                for task in tasks.values_mut() {
+                    task.state = TaskState::Complete;
+                }
+                let mut blocked = tasks[&evaluation].clone();
+                blocked.id = "blocked".into();
+                blocked.purpose = "implement".into();
+                blocked.state = TaskState::Blocked;
+                blocked.blocker = Some("Prerequisite unavailable".into());
+                blocked.depends_on = vec!["prerequisite".into()];
+                let mut prerequisite = blocked.clone();
+                prerequisite.id = "prerequisite".into();
+                prerequisite.node_ref = Some("B".into());
+                prerequisite.state = TaskState::Pending;
+                prerequisite.depends_on.clear();
+                prerequisite.blocker = None;
+                tasks.insert(blocked.id.clone(), blocked);
+                tasks.insert(prerequisite.id.clone(), prerequisite);
+                Ok(())
+            })
+            .unwrap();
+        (dir, store, session, evaluation)
+    }
+
+    #[test]
+    fn prerequisite_completion_reanalyzes_once_without_execute_and_survives_restart() {
+        let (dir, mut store, session, evaluation) = automatic_reanalysis_fixture();
+        assert_eq!(
+            store.state.sessions[&session].tasks[&evaluation].state,
+            TaskState::Complete
+        );
+        store
+            .transaction(|state| {
+                state
+                    .sessions
+                    .get_mut(&session)
+                    .unwrap()
+                    .tasks
+                    .get_mut("prerequisite")
+                    .unwrap()
+                    .state = TaskState::Complete;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(
+            store.state.sessions[&session].tasks[&evaluation].state,
+            TaskState::Pending
+        );
+        assert!(store.state.sessions[&session].tasks["blocked"].needs_evaluation);
+        // Finishing an analysis without a new prerequisite change cannot trigger another analysis.
+        store
+            .transaction(|state| {
+                state
+                    .sessions
+                    .get_mut(&session)
+                    .unwrap()
+                    .tasks
+                    .get_mut(&evaluation)
+                    .unwrap()
+                    .state = TaskState::Complete;
+                Ok(())
+            })
+            .unwrap();
+        drop(store);
+        let mut store = Store::open(dir.path(), "project").unwrap();
+        store.transaction(|_| Ok(())).unwrap();
+        assert_eq!(
+            store.state.sessions[&session].tasks[&evaluation].state,
+            TaskState::Complete
+        );
+    }
+
+    #[test]
+    fn automatic_reanalysis_defers_pause_and_busy_nodes_and_preserves_questions() {
+        let (_dir, mut store, session, evaluation) = automatic_reanalysis_fixture();
+        store
+            .transaction(|state| {
+                let s = state.sessions.get_mut(&session).unwrap();
+                s.paused = true;
+                s.tasks.get_mut("prerequisite").unwrap().state = TaskState::Complete;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(
+            store.state.sessions[&session].tasks[&evaluation].state,
+            TaskState::Complete
+        );
+        store
+            .transaction(|state| {
+                state.sessions.get_mut(&session).unwrap().paused = false;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(
+            store.state.sessions[&session].tasks[&evaluation].state,
+            TaskState::Pending
+        );
+        store
+            .transaction(|state| {
+                let s = state.sessions.get_mut(&session).unwrap();
+                s.tasks.get_mut(&evaluation).unwrap().state = TaskState::Complete;
+                s.questions.insert(
+                    "q".into(),
+                    Question {
+                        id: "q".into(),
+                        task_id: "blocked".into(),
+                        node_ref: Some("A".into()),
+                        generation: 1,
+                        text: "Unresolved contract choice".into(),
+                        answer: None,
+                    },
+                );
+                s.tasks.get_mut("prerequisite").unwrap().generation += 1;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(
+            store.state.sessions[&session].tasks[&evaluation].state,
+            TaskState::Complete
+        );
+        assert_eq!(
+            store.state.sessions[&session].tasks["blocked"].state,
+            TaskState::Blocked
+        );
+        assert!(
+            store.state.sessions[&session].questions["q"]
+                .answer
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn automatic_reanalysis_cannot_bypass_a_question_on_the_node_evaluation() {
+        let (_dir, mut store, session, evaluation) = automatic_reanalysis_fixture();
+        store
+            .transaction(|state| {
+                let s = state.sessions.get_mut(&session).unwrap();
+                s.tasks.get_mut(&evaluation).unwrap().state = TaskState::Blocked;
+                s.questions.insert(
+                    "q".into(),
+                    Question {
+                        id: "q".into(),
+                        task_id: evaluation.clone(),
+                        node_ref: Some("A".into()),
+                        generation: 1,
+                        text: "Unresolved contract choice".into(),
+                        answer: None,
+                    },
+                );
+                s.tasks.get_mut("prerequisite").unwrap().state = TaskState::Complete;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(
+            store.state.sessions[&session].tasks[&evaluation].state,
+            TaskState::Blocked
+        );
+        assert!(
+            store.state.sessions[&session].questions["q"]
+                .answer
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn prerequisite_changes_wait_for_active_node_without_losing_invalidation() {
+        let (_dir, mut store, session, evaluation) = automatic_reanalysis_fixture();
+        store
+            .transaction(|state| {
+                state
+                    .sessions
+                    .get_mut(&session)
+                    .unwrap()
+                    .tasks
+                    .get_mut(&evaluation)
+                    .unwrap()
+                    .state = TaskState::Pending;
+                Ok(())
+            })
+            .unwrap();
+        let context = store
+            .command(Command::Claim {
+                session_id: session.clone(),
+                worker_id: "worker".into(),
+                task_id: Some(evaluation.clone()),
+                scope_ref: None,
+            })
+            .unwrap();
+        let attempt = context["task"]["attempt"]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        activity(&mut store, &session, &evaluation, &attempt);
+        store
+            .transaction(|state| {
+                state
+                    .sessions
+                    .get_mut(&session)
+                    .unwrap()
+                    .tasks
+                    .get_mut("prerequisite")
+                    .unwrap()
+                    .state = TaskState::Complete;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(
+            store.state.sessions[&session].tasks[&evaluation].state,
+            TaskState::Running
+        );
+        store
+            .command(Command::Result {
+                session_id: session.clone(),
+                task_id: evaluation.clone(),
+                attempt_id: attempt,
+                outcome: "satisfied".into(),
+                summary: "Finished earlier source assessment".into(),
+                checks: vec!["Source reviewed".into()],
+                changed_paths: vec![],
+            })
+            .unwrap();
+        assert_eq!(
+            store.state.sessions[&session].tasks[&evaluation].state,
+            TaskState::Pending
+        );
+    }
+
+    #[test]
+    fn direct_goal_work_resumes_when_changed_prerequisites_are_complete() {
+        let (_dir, mut store, session, _) = automatic_reanalysis_fixture();
+        store
+            .transaction(|state| {
+                let s = state.sessions.get_mut(&session).unwrap();
+                let task = s.tasks.get_mut("blocked").unwrap();
+                task.node_ref = None;
+                task.purpose = "goal".into();
+                s.blocked_inputs.clear();
+                Ok(())
+            })
+            .unwrap();
+        store
+            .transaction(|state| {
+                state
+                    .sessions
+                    .get_mut(&session)
+                    .unwrap()
+                    .tasks
+                    .get_mut("prerequisite")
+                    .unwrap()
+                    .state = TaskState::Complete;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(
+            store.state.sessions[&session].tasks["blocked"].state,
+            TaskState::Pending
+        );
+        assert!(
+            store.state.sessions[&session].tasks["blocked"]
+                .blocker
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn transitive_and_cancelled_prerequisite_changes_invalidate_assessments() {
+        let (_dir, mut store, session, evaluation) = automatic_reanalysis_fixture();
+        store
+            .transaction(|state| {
+                let s = state.sessions.get_mut(&session).unwrap();
+                let mut root = s.tasks["prerequisite"].clone();
+                root.id = "root".into();
+                root.node_ref = Some("C".into());
+                s.tasks.get_mut("prerequisite").unwrap().depends_on = vec!["root".into()];
+                s.tasks.insert(root.id.clone(), root);
+                s.blocked_inputs.clear();
+                Ok(())
+            })
+            .unwrap();
+        store
+            .transaction(|state| {
+                state
+                    .sessions
+                    .get_mut(&session)
+                    .unwrap()
+                    .tasks
+                    .get_mut("root")
+                    .unwrap()
+                    .state = TaskState::Complete;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(
+            store.state.sessions[&session].tasks[&evaluation].state,
+            TaskState::Pending
+        );
+        store
+            .transaction(|state| {
+                let s = state.sessions.get_mut(&session).unwrap();
+                s.tasks.get_mut(&evaluation).unwrap().state = TaskState::Complete;
+                s.tasks.get_mut("root").unwrap().state = TaskState::Cancelled;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(
+            store.state.sessions[&session].tasks[&evaluation].state,
+            TaskState::Pending
+        );
+        // Reanalysis never silently removes the actual prerequisite edge.
+        assert_eq!(
+            store.state.sessions[&session].tasks["blocked"].depends_on,
+            vec!["prerequisite"]
+        );
+    }
+
+    #[test]
+    fn legacy_implicit_dependencies_follow_source_progress_not_evaluation_receipts() {
+        let (_dir, mut store, session, evaluation) = automatic_reanalysis_fixture();
+        store
+            .transaction(|state| {
+                let s = state.sessions.get_mut(&session).unwrap();
+                s.tasks.get_mut("blocked").unwrap().depends_on.clear();
+                s.blocked_inputs.clear(); // seed the new explicit input set
+                Ok(())
+            })
+            .unwrap();
+        store
+            .transaction(|state| {
+                let s = state.sessions.get_mut(&session).unwrap();
+                let eval = s
+                    .tasks
+                    .values_mut()
+                    .find(|t| t.node_ref.as_deref() == Some("C"))
+                    .unwrap();
+                eval.evidence.push(Evidence {
+                    generation: 1,
+                    summary: "Source inspected".into(),
+                    checks: vec!["Inspected".into()],
+                    changed_paths: vec![],
+                });
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(
+            store.state.sessions[&session].tasks[&evaluation].state,
+            TaskState::Complete
+        );
+        store
+            .transaction(|state| {
+                let prerequisite = state
+                    .sessions
+                    .get_mut(&session)
+                    .unwrap()
+                    .tasks
+                    .get_mut("prerequisite")
+                    .unwrap();
+                prerequisite.state = TaskState::Complete;
+                prerequisite.evidence.push(Evidence {
+                    generation: 1,
+                    summary: "Prerequisite implemented".into(),
+                    checks: vec!["Test passed".into()],
+                    changed_paths: vec!["src/prerequisite.rs".into()],
+                });
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(
+            store.state.sessions[&session].tasks[&evaluation].state,
+            TaskState::Pending
+        );
+    }
+
+    #[test]
+    fn blocked_reanalysis_preserves_history_and_requeues_reviewed_scopes() {
+        let (_dir, mut store, session) = setup();
+        let (evaluation, _) = claim(&mut store, &session);
+        let node = store.state.sessions[&session].tasks[&evaluation]
+            .node_ref
+            .clone()
+            .unwrap();
+        let generation = store.state.nodes[&node].generation;
+        let mut implementation = store.state.sessions[&session].tasks[&evaluation].clone();
+        implementation.id = "implementation".into();
+        implementation.purpose = "implement".into();
+        implementation.scope_of_change = "Implement current contract".into();
+        implementation.attempt = None;
+        implementation.state = TaskState::Blocked;
+        implementation.blocker = Some("Old disk failure".into());
+        {
+            let tasks = &mut store.state.sessions.get_mut(&session).unwrap().tasks;
+            let eval = tasks.get_mut(&evaluation).unwrap();
+            eval.attempt = None;
+            eval.state = TaskState::Complete;
+            tasks.insert(implementation.id.clone(), implementation);
+        }
+        let command = || Command::ReanalyzeBlocked {
+            session_id: session.clone(),
+        };
+        assert_eq!(store.command(command()).unwrap()["reanalysisQueued"], 1);
+        assert_eq!(store.command(command()).unwrap()["reanalysisQueued"], 0);
+        assert!(store.state.sessions[&session].tasks["implementation"].needs_evaluation);
+        assert_eq!(
+            store.state.sessions[&session].tasks[&evaluation].state,
+            TaskState::Pending
+        );
+        store
+            .command(Command::ReconcileTasks {
+                session_id: session.clone(),
+                node_ref: node.clone(),
+                generation,
+                decisions: vec![TaskDecision {
+                    task_id: "implementation".into(),
+                    valid: true,
+                    description: None,
+                    depends_on: None,
+                }],
+                additions: vec![],
+            })
+            .unwrap();
+        assert_eq!(
+            store.state.sessions[&session].tasks["implementation"].state,
+            TaskState::Pending
+        );
+        assert!(
+            store.state.sessions[&session].tasks["implementation"]
+                .blocker
+                .is_none()
+        );
+        // A real unanswered question survives recovery and prevents automatic implementation retries.
+        {
+            let s = store.state.sessions.get_mut(&session).unwrap();
+            s.tasks.get_mut("implementation").unwrap().state = TaskState::Blocked;
+            s.questions.insert(
+                "question".into(),
+                Question {
+                    id: "question".into(),
+                    task_id: "implementation".into(),
+                    node_ref: Some(node.clone()),
+                    generation,
+                    text: "Unresolved contract conflict".into(),
+                    answer: None,
+                },
+            );
+        }
+        store.command(command()).unwrap();
+        store
+            .command(Command::ReconcileTasks {
+                session_id: session.clone(),
+                node_ref: node,
+                generation,
+                decisions: vec![TaskDecision {
+                    task_id: "implementation".into(),
+                    valid: true,
+                    description: None,
+                    depends_on: None,
+                }],
+                additions: vec![],
+            })
+            .unwrap();
+        assert_eq!(
+            store.state.sessions[&session].tasks["implementation"].state,
+            TaskState::Blocked
+        );
+        assert!(
+            store.state.sessions[&session].questions["question"]
+                .answer
+                .is_none()
+        );
+    }
+
     #[test]
     fn worker_retirement_preserves_history_and_active_registrations() {
         let (_dir, mut store, session) = setup();
@@ -2398,6 +3250,61 @@ mod tests {
         );
     }
     #[test]
+    fn obsolete_questions_can_be_deleted_durably_without_answering() {
+        let (dir, mut store, id) = setup();
+        let (task, attempt) = claim(&mut store, &id);
+        activity(&mut store, &id, &task, &attempt);
+        let result = store
+            .command(Command::Ask {
+                session_id: id.clone(),
+                task_id: task.clone(),
+                attempt_id: attempt,
+                question: "Obsolete choice?".into(),
+            })
+            .unwrap();
+        let question_id = result["questionId"].as_str().unwrap().to_string();
+        store
+            .state
+            .sessions
+            .get_mut(&id)
+            .unwrap()
+            .answer_publications
+            .insert(
+                question_id.clone(),
+                AnswerPublication {
+                    documents: vec![],
+                    input_fingerprint: "old".into(),
+                    error: Some("old failure".into()),
+                },
+            );
+        let delete = || Command::DeleteQuestion {
+            session_id: id.clone(),
+            question_id: question_id.clone(),
+        };
+        assert_eq!(store.command(delete()).unwrap()["deleted"], true);
+        assert_eq!(
+            store.state.sessions[&id].tasks[&task].state,
+            TaskState::Blocked
+        );
+        assert!(store.state.sessions[&id].answer_publications.is_empty());
+        assert_eq!(store.command(delete()).unwrap()["deleted"], false);
+        let reopened = Store::open(dir.path(), "project").unwrap();
+        assert!(
+            !reopened.state.sessions[&id]
+                .questions
+                .contains_key(&question_id)
+        );
+        assert!(
+            store
+                .command(Command::Answer {
+                    session_id: id,
+                    question_id,
+                    answer: "Do not publish".into()
+                })
+                .is_err()
+        );
+    }
+    #[test]
     fn questions_release_capacity_and_answers_resume_only_current_work() {
         let (_, mut store, id) = setup();
         let (task, attempt) = claim(&mut store, &id);
@@ -2425,7 +3332,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             store.state.sessions[&id].tasks[&task].state,
-            TaskState::Pending
+            TaskState::Blocked
         );
     }
     #[test]
@@ -2682,11 +3589,13 @@ mod tests {
                 generation: 2,
                 decisions: vec![
                     TaskDecision {
+                        depends_on: None,
                         task_id: task.clone(),
                         valid: true,
                         description: Some("Return the newly configured value".into()),
                     },
                     TaskDecision {
+                        depends_on: None,
                         task_id: invalid.clone(),
                         valid: false,
                         description: None,

@@ -276,6 +276,11 @@ fn valid_id(id: &str) -> Result<()> {
 }
 fn documentation_path(n: &NodeInput) -> String {
     let parent = std::path::Path::new(&n.diagram).parent().unwrap();
+    // Diagram entities read their overview from main.md; only child elements
+    // use ID-bound documentation. Match the graph reader's canonical paths.
+    if matches!(n.element_type.as_str(), "bpmn" | "cmmn") {
+        return parent.join("main.md").to_string_lossy().replace('\\', "/");
+    }
     parent
         .join("docs")
         .join(format!("{}.md", n.source_id))
@@ -1551,6 +1556,15 @@ pub async fn edit(
         }
     }
     for scope_ref in affected_scopes {
+        // Refreshing an already-bound overview must not claim its descendants
+        // away from controllers that subsequently selected narrower scopes.
+        if state
+            .scope_owners
+            .get(&scope_ref)
+            .is_some_and(|(_, owner)| owner == &controller.id)
+        {
+            continue;
+        }
         runtime
             .live_command(crate::live_sessions::Command::Start {
                 chat_id: controller.chat_id.clone(),
@@ -1937,6 +1951,153 @@ mod tests {
             .contains("already connected")
         );
     }
+    #[tokio::test]
+    async fn overview_updates_roundtrip_through_main_markdown_and_preserve_children() {
+        for kind in ["bpmn", "cmmn"] {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::create_dir_all(dir.path().join(".ss")).unwrap();
+            std::fs::create_dir_all(dir.path().join("schematics/docs")).unwrap();
+            std::fs::write(dir.path().join(".ss/project-id"), "overview-write").unwrap();
+            let xml = if kind == "cmmn" {
+                r#"<cmmn:definitions xmlns:cmmn="x" xmlns:ssw="y" id="Root" ssw:packageName="shop"><cmmn:task id="Child" name="Child"/></cmmn:definitions>"#
+            } else {
+                // The root remains CMMN; the flow is linked through a process task.
+                std::fs::write(dir.path().join("schematics/main.cmmn"), r#"<cmmn:definitions xmlns:cmmn="x" xmlns:ssw="y" id="Root" ssw:packageName="shop"><cmmn:processTask id="Link" ssw:architecturalName="shop.Order"/></cmmn:definitions>"#).unwrap();
+                std::fs::create_dir_all(dir.path().join("schematics/shop/Order/docs")).unwrap();
+                r#"<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:ssw="y" id="Flow" ssw:processName="shop.Order"><bpmn:process id="Process"><bpmn:task id="Child" name="Child"/></bpmn:process></bpmn:definitions>"#
+            };
+            let folder = if kind == "cmmn" {
+                "schematics"
+            } else {
+                "schematics/shop/Order"
+            };
+            std::fs::write(dir.path().join(folder).join(format!("main.{kind}")), xml).unwrap();
+            let overview = dir.path().join(folder).join("main.md");
+            let child = dir.path().join(folder).join("docs/Child.md");
+            std::fs::write(&overview, "Original overview.").unwrap();
+            std::fs::write(&child, "Preserve child acceptance details.").unwrap();
+            let runtime = crate::project_runtime::ProjectRuntime::load(
+                dir.path(),
+                LoadOptions::deterministic_test(),
+            )
+            .unwrap();
+            runtime
+                .graph
+                .attach_workflow(std::sync::Arc::new(runtime.clone()))
+                .await;
+            let state = runtime.live_state().await.unwrap();
+            let target = state
+                .nodes
+                .values()
+                .find(|n| n.input.element_type == kind)
+                .unwrap()
+                .input
+                .clone();
+            assert_eq!(target.markdown, "Original overview.");
+            let opened = runtime
+                .live_command(crate::live_sessions::Command::Open {
+                    chat_id: "overview-controller".into(),
+                    name: "Overview".into(),
+                    goal: "Publish overview rule".into(),
+                })
+                .await
+                .unwrap();
+            let mut request = DesignRequest {
+                session_id: opened["sessionId"].as_str().unwrap().into(),
+                scope_changes: BTreeMap::new(),
+                apply: false,
+                expected_revisions: BTreeMap::new(),
+                changes: vec![DesignChange::UpdateNode {
+                    node_ref: target.id.clone(),
+                    label: None,
+                    markdown: Some("Require the published overview rule.".into()),
+                }],
+            };
+            runtime
+                .live_command(crate::live_sessions::Command::Start {
+                    chat_id: "overview-controller".into(),
+                    name: "Overview".into(),
+                    scope_ref: target.id.clone(),
+                })
+                .await
+                .unwrap();
+            let child_ref = state
+                .nodes
+                .values()
+                .find(|n| n.input.diagram == target.diagram && n.input.source_id == "Child")
+                .unwrap()
+                .input
+                .id
+                .clone();
+            let child_session = runtime
+                .live_command(crate::live_sessions::Command::Start {
+                    chat_id: "child-controller".into(),
+                    name: "Child work".into(),
+                    scope_ref: child_ref.clone(),
+                })
+                .await
+                .unwrap();
+            let ownership = runtime.live_state().await.unwrap().scope_owners;
+            let preview = edit(
+                &runtime,
+                DesignRequest {
+                    session_id: request.session_id.clone(),
+                    scope_changes: BTreeMap::new(),
+                    apply: false,
+                    expected_revisions: BTreeMap::new(),
+                    changes: request.changes.clone(),
+                },
+            )
+            .await
+            .unwrap();
+            let expected_path = format!(
+                "{}/main.md",
+                std::path::Path::new(&target.diagram)
+                    .parent()
+                    .unwrap()
+                    .display()
+            );
+            let expected_path = expected_path.trim_start_matches('/');
+            assert!(preview.documents.iter().any(|d| d.path == expected_path));
+            assert_eq!(
+                std::fs::read_to_string(&overview).unwrap(),
+                "Original overview."
+            );
+            request.apply = true;
+            request.expected_revisions = preview
+                .documents
+                .into_iter()
+                .map(|d| (d.path, d.revision))
+                .collect();
+            let result = edit(&runtime, request).await.unwrap();
+            assert!(result.applied && result.live_model_verified);
+            let published = runtime.live_state().await.unwrap();
+            assert_eq!(published.scope_owners, ownership);
+            assert_eq!(
+                published.node_owners[&child_ref],
+                child_session["sessionId"].as_str().unwrap()
+            );
+            assert_eq!(
+                published.nodes[&target.id].input.markdown,
+                "Require the published overview rule."
+            );
+            assert_eq!(
+                std::fs::read_to_string(&overview).unwrap(),
+                "Require the published overview rule."
+            );
+            assert_eq!(
+                std::fs::read_to_string(&child).unwrap(),
+                "Preserve child acceptance details."
+            );
+            assert!(
+                !dir.path()
+                    .join(folder)
+                    .join(format!("docs/{}.md", target.source_id))
+                    .exists()
+            );
+        }
+    }
+
     #[tokio::test]
     async fn chat_preview_and_apply_work_without_a_browser_and_reopen_nodes() {
         let dir = tempfile::tempdir().unwrap();

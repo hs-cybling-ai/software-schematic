@@ -83,6 +83,34 @@ describe('live task queue', () => {
       'Answer: Shared choice?', 'Answer: Isolated choice?', 'Answer: Another isolated choice?',
     ]);
   });
+  it('shows blockers and cancelled prerequisites outside the selected node and queues reanalysis', () => {
+    const root = document.createElement('div'), state = fixture(), command = vi.fn();
+    state.sessions.chat.tasks.a = { ...state.sessions.chat.tasks.a, state: 'blocked', attempt: null, blocker: 'Old disk failure' };
+    state.sessions.chat.tasks.b = { ...state.sessions.chat.tasks.b, state: 'cancelled', attempt: null };
+    state.sessions.chat.tasks.c = { id: 'c', label: 'Read back', state: 'pending', dependsOn: ['b'], attempts: [] };
+    const panel = createLiveTaskPanel(root, { command, navigate: vi.fn() });
+    panel.update(state); panel.selectedNode('other.bpmn', 'Unrelated');
+    const blockers = root.querySelector('[aria-label="Execution blockers"]');
+    expect(blockers.textContent).toContain('1 blocked · 1 waiting on prerequisites');
+    expect(blockers.textContent).toContain('Old disk failure');
+    expect(blockers.textContent).toContain('Configure client (cancelled)');
+    blockers.querySelector('button').click();
+    expect(command).toHaveBeenCalledWith({ action: 'reanalyzeBlocked', sessionId: 'chat' });
+  });
+
+  it('shows saved answers awaiting publication and distinguishes verified documentation', () => {
+    const root = document.createElement('div'), state = fixture();
+    state.sessions.chat.questions.q = { id: 'q', taskId: 'a', generation: 1, text: 'Which value?', answer: 'Use the approved value' };
+    const panel = createLiveTaskPanel(root, { command: vi.fn(), navigate: vi.fn() }); panel.update(state);
+    expect(root.querySelector('textarea')).toBeNull();
+    expect(root.querySelector('[aria-label="Saved blocker answers"]').textContent).toContain('1 awaiting publication');
+    state.sessions.chat.answerPublications = { q: { documents: [], error: 'Revision conflict' } }; panel.update(state);
+    expect(root.textContent).toContain('Answer saved · documentation update failed');
+    expect(root.textContent).toContain('Use the approved value');
+    state.sessions.chat.answerPublications.q = { documents: [{ path: 'docs/A.md', revision: 'verified' }], error: null }; panel.update(state);
+    expect(root.textContent).toContain('1 answer(s) published to node documentation · 0 awaiting publication');
+  });
+
   it('does not confuse dispatched or expired work with execution', () => {
     expect(taskActivity({ state: 'dispatched' })).toContain('awaiting acknowledgement');
     expect(taskActivity({ state: 'running', attempt: { acknowledged: true, leaseUntil: 1 } })).toContain('disconnected');
@@ -133,4 +161,16 @@ describe('live task queue', () => {
     expect(root.textContent).toContain('1 executing');
   });
 
+});
+
+it('allows deleting obsolete terminal questions without sending an answer', () => {
+  const root = document.createElement('div'), state = fixture(), command = vi.fn();
+  state.sessions.chat.tasks.a.state = 'complete';
+  state.sessions.chat.questions.old = { id: 'old', taskId: 'a', generation: 1, text: 'Old choice?', answer: null };
+  const panel = createLiveTaskPanel(root, { command, navigate: vi.fn() }); panel.update(state);
+  expect(root.querySelector('textarea')).toBeNull();
+  root.querySelector('[aria-label="Delete question: Old choice?"]').click();
+  expect(command).toHaveBeenCalledExactlyOnceWith({ action: 'deleteQuestion', sessionId: 'chat', questionId: 'old' });
+  delete state.sessions.chat.questions.old; panel.update(state);
+  expect(root.querySelector('[aria-label="Manage questions"]')).toBeNull();
 });

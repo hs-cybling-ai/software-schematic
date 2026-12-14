@@ -1702,7 +1702,8 @@ pub async fn serve(project: PathBuf, open_browser: bool) -> Result<()> {
             match tokio::task::spawn_blocking(move || {
                 handle.block_on(async {
                     reconciliation.live_state().await?;
-                    reconciliation.sync_native_workers().await
+                    reconciliation.sync_native_workers().await?;
+                    reconciliation.sync_answer_publications().await
                 })
             })
             .await

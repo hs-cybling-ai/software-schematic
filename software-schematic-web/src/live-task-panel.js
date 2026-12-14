@@ -42,13 +42,15 @@ export function createLiveTaskPanel(root, { command, navigate }) {
       const form = element('form', null, 'plan-question'); form.append(element('p', question.text), element('p', 'Reply in your design chat, or answer here.'));
       const input = element('textarea'); input.setAttribute('aria-label', `Answer: ${question.text}`);
       const send = element('button', 'Send answer'); send.type = 'submit'; form.append(input, send);
+      const remove = element('button', 'Delete question', 'secondary-button'); remove.type = 'button';
+      remove.addEventListener('click', () => act({ action: 'deleteQuestion', sessionId: session.id, questionId: question.id })); form.append(remove);
       form.addEventListener('submit', (event) => { event.preventDefault(); if (input.value.trim()) act({ action: 'answer', sessionId: session.id, questionId: question.id, answer: input.value }); });
       questionForms.set(id, form); questions.append(form);
     }
     orderQuestions(pendingQuestions.map((q) => questionForms.get(`${session.id}:${q.id}`)));
     body.replaceChildren();
     const select = element('select'); select.setAttribute('aria-label', 'Design chat');
-    for (const s of sessions) { const option = element('option', s.name); option.value = s.id; option.selected = s.id === selected; select.append(option); }
+    for (const s of sessions) { const blocked = Object.values(s.tasks).filter((t) => t.state === 'blocked').length; const option = element('option', `${s.name}${blocked ? ` · ${blocked} blocked` : ''}`); option.value = s.id; option.selected = s.id === selected; select.append(option); }
     select.addEventListener('change', () => { selected = select.value; nodeSelection = null; render(); }); body.append(select);
     if (!session) { body.append(element('p', 'Start a design session in chat or select a scope and press Play. Open nodes are evaluated automatically.')); return; }
     const awaitingDesign = session.goals?.some((g) => g.status === 'active') && !session.scopes?.length && !Object.keys(session.tasks).length;
@@ -74,6 +76,54 @@ export function createLiveTaskPanel(root, { command, navigate }) {
       }
       body.append(goals);
     } else body.append(element('p', `Goal: ${session.goal}`, 'plan-notice'));
+    const records = Object.values(session.questions || {});
+    if (records.length) {
+      const history = element('details'); history.setAttribute('aria-label', 'Manage questions');
+      history.append(element('summary', `Manage questions (${records.length})`));
+      history.append(element('p', 'Delete obsolete questions. Task status and published documentation are preserved.'));
+      for (const question of records) {
+        const row = element('div'); row.append(element('p', question.text));
+        const remove = element('button', 'Delete question', 'secondary-button');
+        remove.setAttribute('aria-label', `Delete question: ${question.text}`);
+        remove.addEventListener('click', () => act({ action: 'deleteQuestion', sessionId: session.id, questionId: question.id }));
+        row.append(remove); history.append(row);
+      }
+      body.append(history);
+    }
+    const answered = Object.values(session.questions || {}).filter((q) => q.answer);
+    if (answered.length) {
+      const status = element('section', null, 'plan-answer-publications'); status.setAttribute('aria-label', 'Saved blocker answers');
+      const pending = answered.filter((q) => !session.answerPublications?.[q.id]?.documents?.length || session.answerPublications[q.id].error);
+      status.append(element('p', `${answered.length - pending.length} answer(s) published to node documentation · ${pending.length} awaiting publication`));
+      for (const question of pending) {
+        const record = session.answerPublications?.[question.id];
+        const details = element('details'); details.append(element('summary', record?.error ? 'Answer saved · documentation update failed' : 'Answer saved · publishing to node documentation'));
+        details.append(element('p', question.text), element('p', question.answer));
+        if (record?.error) details.append(element('p', record.error));
+        status.append(details);
+      }
+      body.append(status);
+    }
+    // Keep blockers visible at session level even when a closed or unrelated node is selected.
+    const allTasks = Object.values(session.tasks);
+    const blockers = allTasks.filter((t) => t.state === 'blocked').sort((a, b) => impact(b.id) - impact(a.id));
+    const waiting = allTasks.filter((t) => t.state === 'pending' && (t.dependsOn || []).some((id) => session.tasks[id]?.state !== 'complete'));
+    if (blockers.length || waiting.length) {
+      const section = element('section', null, 'plan-blockers'); section.setAttribute('aria-label', 'Execution blockers');
+      section.append(element('h3', `${blockers.length} blocked · ${waiting.length} waiting on prerequisites`));
+      if (!allTasks.some((t) => taskIsExecuting(t)) && !session.nativeProcessCount) section.append(element('p', 'Work is waiting on blockers or prerequisites.'));
+      const reanalyze = element('button', 'Reanalyze blocked tasks', 'secondary-button');
+      reanalyze.addEventListener('click', () => act({ action: 'reanalyzeBlocked', sessionId: session.id })); section.append(reanalyze);
+      const details = element('details'); details.append(element('summary', 'Blocker details'));
+      for (const task of blockers) details.append(element('p', `${task.label}: ${task.blocker || 'Waiting for answer or correction'}${impact(task.id) ? ` · holds up ${impact(task.id)} task(s)` : ''}`));
+      for (const task of waiting) {
+        const dependencies = (task.dependsOn || []).filter((id) => session.tasks[id]?.state !== 'complete').map((id) => {
+          const dependency = session.tasks[id]; return dependency ? `${dependency.label} (${dependency.state})` : 'Missing prerequisite';
+        });
+        details.append(element('p', `${task.label}: waiting for ${dependencies.join(', ')}`));
+      }
+      section.append(details); body.append(section);
+    }
     if (session.launchDiagnostic) body.append(element('p', session.launchDiagnostic, 'plan-notice'));
     if (session.nativeProcessCount) body.append(element('p', `${session.nativeProcessCount} native background agent(s) started`, 'plan-notice'));
     const tasks = Object.values(session.tasks).filter((t) => t.state !== 'cancelled' && (!nodeSelection || selectedNode && (selectedNode.status !== 'closed' || taskIsExecuting(t)) && taskNodeRefs(t).includes(selectedNode.input.id) && t.state !== 'complete'));
